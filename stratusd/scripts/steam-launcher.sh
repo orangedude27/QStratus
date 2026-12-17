@@ -44,7 +44,13 @@ if [ "${STRATUSD_NO_STEAM:-0}" != "1" ] && command -v steam >/dev/null 2>&1 && i
     # Ensure steamuser owns/shares the persisted Steam data, auth, and Factorio saves
     mkdir -p /home/steamuser/.local/share/Steam /data/steam/steamapps/common /data/factorio
     ln -sfn /data/steam/steamapps /home/steamuser/.local/share/Steam/steamapps
-    ln -sfn /data/factorio /home/steamuser/.factorio
+    if [ -L /home/steamuser/.factorio ]; then
+        rm -f /home/steamuser/.factorio
+    fi
+    mkdir -p /home/steamuser/.factorio
+    if ! mountpoint -q /home/steamuser/.factorio 2>/dev/null; then
+        mount --bind /data/factorio /home/steamuser/.factorio 2>/dev/null || true
+    fi
     if [ -d /root/.local/share/Steam/config ] && [ ! -d /home/steamuser/.local/share/Steam/config ]; then
         cp -a /root/.local/share/Steam/config /home/steamuser/.local/share/Steam/
     fi
