@@ -14,6 +14,7 @@ void cleanup_encoder(encoder_context *state) {
         av_frame_free(&state->yuv_frame);
     }
     if (state->codec_ctx) avcodec_free_context(&state->codec_ctx);
+    free(state->dma_pixel_buf);
     free(state);
 }
 
@@ -62,19 +63,29 @@ encoder_context* encoder_startup(struct session_args *args) {
         target_bitrate = atoll(br_env);
 
     state->codec_ctx->bit_rate = target_bitrate;
+    state->codec_ctx->rc_max_rate = target_bitrate;
+    state->codec_ctx->rc_buffer_size = (int)(target_bitrate / 2);
     state->codec_ctx->width = state->width;
     state->codec_ctx->height = state->height;
     state->codec_ctx->time_base = (AVRational){1, target_fps};
     state->codec_ctx->framerate = (AVRational){target_fps, 1};
-    state->codec_ctx->gop_size = target_fps;
+    state->codec_ctx->gop_size = target_fps * 2;
     state->codec_ctx->max_b_frames = 0;
     state->codec_ctx->pix_fmt = AV_PIX_FMT_YUV420P;
 
-    // H.264 specific options
+    // Keep slice threads bounded to one NUMA node (e.g. 8 on 72-core dual-socket Xeon)
+    // to avoid cross-socket sync jitter with tune=zerolatency.
+    int encode_threads = 8;
+    const char *thr_env = getenv("STRATUSD_ENCODE_THREADS");
+    if (thr_env && atoi(thr_env) > 0)
+        encode_threads = atoi(thr_env);
+    state->codec_ctx->thread_count = encode_threads;
+    state->codec_ctx->thread_type = FF_THREAD_SLICE;
+
+    // H.264 specific options (capped CRF prevents 1-2 MB keyframe bursts over QUIC)
     av_opt_set(state->codec_ctx->priv_data, "preset", "ultrafast", 0);
     av_opt_set(state->codec_ctx->priv_data, "tune", "zerolatency", 0);
-    av_opt_set(state->codec_ctx->priv_data, "crf", "20", 0);
-    av_opt_set(state->codec_ctx->priv_data, "threads", "auto", 0);
+    av_opt_set(state->codec_ctx->priv_data, "crf", "22", 0);
 
 
     if (avcodec_open2(state->codec_ctx, codec, NULL) < 0) {
@@ -105,7 +116,7 @@ encoder_context* encoder_startup(struct session_args *args) {
     state->shm_sws_ctx = sws_getContext(state->width, state->height,
                                         AV_PIX_FMT_BGR0, state->width,
                                         state->height, AV_PIX_FMT_YUV420P,
-                                        SWS_BILINEAR, NULL, NULL, NULL);
+                                        SWS_FAST_BILINEAR, NULL, NULL, NULL);
     if (!state->shm_sws_ctx) {
         fprintf(stderr, "Could not initialize shm swscale context\n");
         cleanup_encoder(state);
@@ -115,7 +126,7 @@ encoder_context* encoder_startup(struct session_args *args) {
     state->dma_sws_ctx = sws_getContext(state->width, state->height,
                                         AV_PIX_FMT_RGBA, state->width,
                                         state->height, AV_PIX_FMT_YUV420P,
-                                        SWS_BILINEAR, NULL, NULL, NULL);
+                                        SWS_FAST_BILINEAR, NULL, NULL, NULL);
     if (!state->dma_sws_ctx) {
         fprintf(stderr, "Could not initialize swscale context\n");
         cleanup_encoder(state);
@@ -145,24 +156,23 @@ int dma_encode_video_frame(
         struct dma_buffer *dma_buf,
         int stride) {
 
-    size_t pixel_size = dma_buf->width * dma_buf->height * 4; // RGBA specific
-    uint8_t *pixel_data = malloc(pixel_size);
-
-    if (pixel_data == NULL) {
-        fprintf(stderr, "Failed to allocate pixel buffer\n");
-        return -1;
+    size_t pixel_size = (size_t)dma_buf->width * (size_t)dma_buf->height * 4; // RGBA specific
+    if (pixel_size > state->dma_pixel_buf_size) {
+        uint8_t *grown = realloc(state->dma_pixel_buf, pixel_size);
+        if (grown == NULL) {
+            fprintf(stderr, "Failed to allocate pixel buffer\n");
+            return -1;
+        }
+        state->dma_pixel_buf = grown;
+        state->dma_pixel_buf_size = pixel_size;
     }
 
-    if (egl_capture_dmabuf_frame(state->egl_ctx, dma_buf, pixel_data) < 0){
+    if (egl_capture_dmabuf_frame(state->egl_ctx, dma_buf, state->dma_pixel_buf) < 0){
         fprintf(stderr, "Error during egl capture!\n");
         return -1;
     }
 
-    int ret = encode_video_frame(state, pixel_data, stride, 1);
-
-    free(pixel_data);
-
-    return ret;
+    return encode_video_frame(state, state->dma_pixel_buf, stride, 1);
 }
 
 /* buf_type is the type of buffer that backs the underlying wl_buffer capturing the frame
@@ -222,6 +232,7 @@ void encoder_teardown(encoder_context *state) {
             state->frame_count[FRAME_ENCODED],
             state->frame_count[FRAME_DROPPED_PRE_CONNECT],
             state->frame_count[FRAME_DROPPED_BUF_FULL]);
+    fflush(stdout);
 
     // Cleanup
     av_packet_free(&state->pkt);
@@ -230,6 +241,7 @@ void encoder_teardown(encoder_context *state) {
     av_freep(&state->yuv_frame->data[0]);
     av_frame_free(&state->yuv_frame);
     avcodec_free_context(&state->codec_ctx);
+    free(state->dma_pixel_buf);
 
     egl_capture_destroy(state->egl_ctx);
 

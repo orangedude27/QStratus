@@ -4,10 +4,10 @@ import { readU32BE } from "../utils/chunkRingBuffer"
 import { TransportPacketWorker } from "../utils/transportPacketWorker"
 import { TransportStreamType, VideoMessageType } from "../types"
 
-const FRAME_DURATION_US = Math.round(1_000_000 / 15)
+const FRAME_DURATION_US = Math.round(1_000_000 / 60)
 const VIDEO_MESSAGE_HEADER_BYTES = 6
-const MAX_DECODE_QUEUE_SIZE = 2
-const MAX_BUFFERED_VIDEO_BYTES = 512 * 1024
+const MAX_DECODE_QUEUE_SIZE = 6
+const MAX_BUFFERED_VIDEO_BYTES = 4 * 1024 * 1024
 const VIDEO_DECODER_CONFIG: VideoDecoderConfig = {
   codec: "avc1.42C01E",
   optimizeForLatency: true,

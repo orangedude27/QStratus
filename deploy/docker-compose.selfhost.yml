@@ -59,6 +59,7 @@ services:
     # Host networking keeps QUIC/WebTransport UDP behavior simple.
     network_mode: host
     restart: unless-stopped
+    init: true
     privileged: true
     shm_size: 2g
     devices:

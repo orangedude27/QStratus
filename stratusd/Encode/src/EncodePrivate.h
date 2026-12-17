@@ -34,6 +34,8 @@ typedef struct {
     int width;
     int height;
     struct egl_capture_context *egl_ctx;
+    uint8_t *dma_pixel_buf;
+    size_t dma_pixel_buf_size;
     bool debug;
     struct rbuf *input_queue;
     struct rbuf *output_queue;
