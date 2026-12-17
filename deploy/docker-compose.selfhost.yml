@@ -60,6 +60,7 @@ services:
     network_mode: host
     restart: unless-stopped
     privileged: true
+    shm_size: 2g
     devices:
       - /dev/dri:/dev/dri
       - /dev/uinput:/dev/uinput
