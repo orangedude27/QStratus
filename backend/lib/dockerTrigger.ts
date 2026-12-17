@@ -3,7 +3,39 @@ import http from "node:http"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
+import { addGameToCatalog, getGameByAppId } from "./localStore.js"
+import { isIgnoredSteamApp } from "./steamScanner.js"
+import { fetchSteamDBMetadata } from "./steamdb.js"
+
 const GAMES_FILE = join(tmpdir(), "games_to_download.json")
+const autoClaimedAppIds = new Set<number>()
+
+async function autoClaimCompleted(appids: number[]): Promise<void> {
+  if (process.env.VITEST || process.env.NODE_ENV === "test") return
+  for (const appid of appids) {
+    if (autoClaimedAppIds.has(appid) || isIgnoredSteamApp(appid)) continue
+    autoClaimedAppIds.add(appid)
+    try {
+      const existing = await getGameByAppId(appid)
+      if (existing) continue
+      const metadata = await fetchSteamDBMetadata(appid)
+      if (isIgnoredSteamApp(appid, metadata?.title)) continue
+      await addGameToCatalog(
+        {
+          appid,
+          name: metadata?.title || `Game ${appid}`,
+          installdir: "",
+          sizeOnDisk: 0,
+        },
+        metadata || undefined,
+      )
+      console.log(`[Steam] Auto-claimed completed AppID ${appid} (${metadata?.title || "unknown"})`)
+    } catch (err) {
+      console.warn(`[Steam] Auto-claim failed for AppID ${appid}:`, err)
+      autoClaimedAppIds.delete(appid)
+    }
+  }
+}
 
 // Environment-backed configuration is read lazily so tests (and runtime
 // configuration changes) can adjust it without re-importing this module.
@@ -398,6 +430,10 @@ export async function getDownloadStatus(): Promise<DownloadStatus> {
   const completed = appids.filter((id) => completedSet.has(id))
   const failed = appids.filter((id) => failedSet.has(id))
   const tailLogs = logs.slice(-30)
+
+  if (completed.length > 0) {
+    void autoClaimCompleted(completed)
+  }
 
   if (status === "exited" || status === "dead") {
     const stateErr = (inspect.State as Record<string, string>).Error || undefined

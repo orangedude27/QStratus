@@ -52,7 +52,7 @@ export function parseAcfFile(content: string): DiscoveredGame | null {
   }
 }
 
-const IGNORED_STEAM_APPIDS = new Set([
+export const IGNORED_STEAM_APPIDS = new Set([
   228980,  // Steamworks Common Redistributables
   1070560, // Steam Linux Runtime
   1391110, // Steam Linux Runtime - Soldier
@@ -61,7 +61,17 @@ const IGNORED_STEAM_APPIDS = new Set([
   1887720, // Proton 7.0
   2348590, // Proton 8.0
   2805730, // Proton 9.0
+  4183110, // Steam Linux Runtime 4
 ])
+
+const IGNORED_STEAM_NAME_RE =
+  /^(Steam Linux Runtime|Steamworks Common Redistributables|Proton\b)/i
+
+export function isIgnoredSteamApp(appid: number, name?: string): boolean {
+  if (IGNORED_STEAM_APPIDS.has(appid)) return true
+  if (name && IGNORED_STEAM_NAME_RE.test(name.trim())) return true
+  return false
+}
 
 export async function scanSteamLibrary(): Promise<DiscoveredGame[]> {
   try {
@@ -78,7 +88,7 @@ export async function scanSteamLibrary(): Promise<DiscoveredGame[]> {
         const content = await readFile(filePath, "utf8")
         const game = parseAcfFile(content)
 
-        if (game && game.stateFlags === 4 && !IGNORED_STEAM_APPIDS.has(game.appid)) {
+        if (game && game.stateFlags === 4 && !isIgnoredSteamApp(game.appid, game.name)) {
           games.push(game)
         }
       } catch (err) {

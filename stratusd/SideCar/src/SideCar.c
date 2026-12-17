@@ -129,7 +129,8 @@ int sidecar_heartbeat(struct sidecar_context *ctx) {
             int appid = 0;
             if (sscanf(ent->d_name, "appmanifest_%d.acf", &appid) == 1 && appid > 0) {
                 if (appid == 228980 || appid == 1070560 || appid == 1391110 ||
-                    appid == 1628350 || appid == 1493710 || appid == 1887720) {
+                    appid == 1628350 || appid == 1493710 || appid == 1887720 ||
+                    appid == 2348590 || appid == 2805730 || appid == 4183110) {
                     continue;
                 }
                 snprintf(steam_game_ids[i], sizeof(steam_game_ids[i]), "steam-%d", appid);
