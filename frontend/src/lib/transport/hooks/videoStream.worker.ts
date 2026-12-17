@@ -162,11 +162,16 @@ class VideoStreamWorker extends TransportPacketWorker<VideoWorkerMessage> {
       return
     }
 
-    if (this.canvas.width !== frame.codedWidth) {
-      this.canvas.width = frame.codedWidth
+    // Use displayWidth/displayHeight so H.264 16x16 macroblock padding (e.g.
+    // 1920x1088 coded for 1920x1080 visible) does not add a black bar at the bottom.
+    const width = frame.displayWidth || frame.codedWidth
+    const height = frame.displayHeight || frame.codedHeight
+
+    if (this.canvas.width !== width) {
+      this.canvas.width = width
     }
-    if (this.canvas.height !== frame.codedHeight) {
-      this.canvas.height = frame.codedHeight
+    if (this.canvas.height !== height) {
+      this.canvas.height = height
     }
 
     try {
