@@ -14,7 +14,10 @@ export XDG_RUNTIME_DIR=/tmp/stratus-runtime
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 
-# --- D-Bus session bus ------------------------------------------------------
+# --- D-Bus machine-id & session bus -----------------------------------------
+dbus-uuidgen --ensure=/etc/machine-id 2>/dev/null || true
+mkdir -p /var/lib/dbus
+dbus-uuidgen --ensure=/var/lib/dbus/machine-id 2>/dev/null || true
 dbus-daemon --session --address="unix:path=$XDG_RUNTIME_DIR/bus" \
     >/dev/null 2>&1 &
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"

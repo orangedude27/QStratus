@@ -24,7 +24,7 @@ XW_GEOM="${STRATUS_DIMENSIONS:-1920x1080}"
 rm -f /tmp/.X10-lock /tmp/.X11-unix/X10
 XW_PID=""
 if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v Xwayland >/dev/null 2>&1; then
-    Xwayland "$XW_DISPLAY" -geometry "$XW_GEOM" -noreset -nolisten tcp &
+    Xwayland "$XW_DISPLAY" -ac -geometry "$XW_GEOM" -noreset -nolisten tcp &
     XW_PID=$!
     trap 'kill "$XW_PID" 2>/dev/null || true' EXIT INT TERM
     i=0
@@ -59,11 +59,11 @@ if [ "${STRATUSD_NO_STEAM:-0}" != "1" ] && command -v steam >/dev/null 2>&1 && i
         USER=steamuser \
         DISPLAY="${DISPLAY:-:10}" \
         XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/stratus-runtime}" \
+        DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/tmp/stratus-runtime/bus}" \
         __GLX_VENDOR_LIBRARY_NAME=nvidia \
         __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json \
         LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" \
-        SDL_VIDEODRIVER=x11 \
-        steam -silent -applaunch "$APPID"
+        steam -applaunch "$APPID"
     exit $?
 fi
 
