@@ -66,10 +66,19 @@ export async function fetchSteamDBMetadata(
       developer: data.developers?.join(", ") || "",
       publisher: data.publishers?.join(", ") || "",
       releaseDate: data.release_date?.date || "",
-      screenshots:
-        data.screenshots?.map((s) => `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/library_${s.id}.jpg`) ||
-        [],
-      headerImage: data.header_image || "",
+      screenshots: (() => {
+        const header =
+          data.header_image ||
+          `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`
+        const shots =
+          data.screenshots
+            ?.map((s) => (s as { path_full?: string; path_thumbnail?: string }).path_full || (s as { path_thumbnail?: string }).path_thumbnail || "")
+            .filter(Boolean) || []
+        return [header, ...shots.filter((u) => u !== header)]
+      })(),
+      headerImage:
+        data.header_image ||
+        `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`,
       isFreeToPlay: data.is_free || false,
     }
 
