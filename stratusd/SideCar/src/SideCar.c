@@ -114,8 +114,10 @@ int sidecar_heartbeat(struct sidecar_context *ctx) {
         goto err_post_opendir;
     }
 
-    // Advertise built-in factorio launcher if available
+    // Advertise standalone factorio only if a standalone binary/dir exists in /games
     if (!has_factorio && i < MAX_GAMES - 1 &&
+        (access("/games/factorio/bin/x64/factorio", X_OK) == 0 ||
+         access("/games/factorio-client/bin/x64/factorio", X_OK) == 0) &&
         access("/opt/stratusd/scripts/factorio-launcher.sh", X_OK) == 0) {
         games[i++] = "factorio";
     }

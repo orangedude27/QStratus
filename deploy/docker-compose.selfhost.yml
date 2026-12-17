@@ -67,6 +67,8 @@ services:
       - ../games/build:/games:ro
       - ./data/factorio-saves:/data/factorio
       - steam_data:/data/steam
+      - steam_auth:/home/steamuser/.steam
+      - steam_auth_local:/home/steamuser/.local/share/Steam
       - /run/udev:/run/udev:ro
       - /tmp/.X11-unix:/tmp/.X11-unix
     healthcheck:

@@ -2,7 +2,8 @@ FROM archlinux:base@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618ce
 
 ENV LANG=C.UTF-8
 
-RUN pacman -Syu --noconfirm --needed \
+RUN printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf \
+    && pacman -Syu --noconfirm --needed \
     base-devel \
     cmake \
     curl \
@@ -29,6 +30,15 @@ RUN pacman -Syu --noconfirm --needed \
     wine \
     mesa \
     alsa-lib \
+    steam \
+    lib32-libglvnd \
+    lib32-mesa \
+    lib32-pipewire \
+    lib32-alsa-plugins \
+    ttf-liberation \
+    sudo \
+    && useradd -m -G video,audio steamuser \
+    && echo 'steamuser ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/steamuser \
     && rm -rf /var/cache/pacman/pkg/*
 
 WORKDIR /opt/stratusd
