@@ -499,6 +499,7 @@ describe("getDownloadStatus", () => {
   })
 
   it("should return idle status when no games are queued", async () => {
+    mockDockerRequest({ responses: [{ status: 404 }] })
     const status = await getDownloadStatus()
     expect(status.downloading).toBe(false)
     expect(status.appids).toEqual([])
@@ -512,14 +513,16 @@ describe("getDownloadStatus", () => {
     const { captured } = mockDockerRequest({
       responses: [
         { status: 200, body: { State: { Status: "running" } } },
+        { status: 200, body: "" },
       ],
     })
 
     await getDownloadStatus()
 
-    expect(captured).toHaveLength(1)
+    expect(captured).toHaveLength(2)
     expect(captured[0].path).toBe("/containers/qstratus_steamcmd/json")
     expect(captured[0].socketPath).toBe("/var/run/docker.sock")
+    expect(captured[1].path).toContain("/containers/qstratus_steamcmd/logs")
   })
 
   it("should return idle when container does not exist", async () => {

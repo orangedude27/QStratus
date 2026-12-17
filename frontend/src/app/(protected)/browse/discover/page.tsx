@@ -391,14 +391,12 @@ export default function Discover() {
           )}
         </section>
 
-        {downloadAppIds.length > 0 && (
-          <div className='mb-8'>
-            <DownloadProgress
-              games={downloadGameNames}
-              onClear={() => setDownloadAppIds([])}
-            />
-          </div>
-        )}
+        <div className={downloadAppIds.length > 0 ? 'mb-8' : 'mb-4'}>
+          <DownloadProgress
+            games={downloadGameNames}
+            onClear={() => setDownloadAppIds([])}
+          />
+        </div>
 
         {loading ? (
           <div className='flex items-center justify-center py-20'>
