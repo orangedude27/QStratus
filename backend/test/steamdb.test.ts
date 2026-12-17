@@ -45,7 +45,7 @@ describe("fetchSteamDBMetadata", () => {
           developers: ["Valve"],
           publishers: ["Valve"],
           release_date: { date: "Oct 27, 2023" },
-          screenshots: [{ id: "abc123" }],
+          screenshots: [{ id: "abc123", path_full: "https://example.com/shot1.jpg" }],
           header_image: "https://example.com/header.jpg",
           is_free: false,
         },
@@ -64,9 +64,8 @@ describe("fetchSteamDBMetadata", () => {
     expect(result!.releaseDate).toBe("Oct 27, 2023")
     expect(result!.headerImage).toBe("https://example.com/header.jpg")
     expect(result!.isFreeToPlay).toBe(false)
-    expect(result!.screenshots).toContain(
-      "https://cdn.akamai.steamstatic.com/steam/apps/730/library_abc123.jpg",
-    )
+    expect(result!.screenshots).toContain("https://example.com/header.jpg")
+    expect(result!.screenshots).toContain("https://example.com/shot1.jpg")
   })
 
   it("should handle missing optional fields", async () => {
@@ -86,7 +85,9 @@ describe("fetchSteamDBMetadata", () => {
     expect(result!.shortDescription).toBe("Garry's Mod")
     expect(result!.genres).toEqual([])
     expect(result!.developer).toBe("")
-    expect(result!.screenshots).toEqual([])
+    expect(result!.screenshots).toEqual([
+      "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/4000/header.jpg",
+    ])
   })
 
   it("should return null for failed API response", async () => {
