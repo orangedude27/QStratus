@@ -55,15 +55,15 @@ if [ "${STRATUSD_NO_STEAM:-0}" != "1" ] && command -v steam >/dev/null 2>&1 && i
     # Wait for the Steam client + game process (keep launcher alive while game runs)
     sudo -u steamuser env \
         -u WAYLAND_DISPLAY \
+        -u DBUS_SESSION_BUS_ADDRESS \
         HOME=/home/steamuser \
         USER=steamuser \
         DISPLAY="${DISPLAY:-:10}" \
         XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/stratus-runtime}" \
-        DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/tmp/stratus-runtime/bus}" \
         __GLX_VENDOR_LIBRARY_NAME=nvidia \
         __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json \
         LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" \
-        steam -applaunch "$APPID"
+        dbus-run-session -- steam -applaunch "$APPID"
     exit $?
 fi
 
