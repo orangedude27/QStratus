@@ -128,6 +128,15 @@ PYEOF
         WM_PID=$!
         trap 'kill "$WM_PID" "$XW_PID" 2>/dev/null || true' EXIT INT TERM
     fi
+    # Suppress the Steam library/friends UI once signed in (still syncs Steam Cloud
+    # and runs Proton/SteamLinuxRuntime). If no saved account exists (or if
+    # STRATUSD_STEAM_SHOW_UI=1), show the normal window for QR sign-in / settings.
+    STEAM_ARGS="-cef-disable-gpu -cef-disable-gpu-compositing -nochatui -nofriendsui"
+    if [ "${STRATUSD_STEAM_SHOW_UI:-0}" != "1" ] \
+        && grep -q '"AccountName"' /home/steamuser/.local/share/Steam/config/loginusers.vdf 2>/dev/null; then
+        STEAM_ARGS="$STEAM_ARGS -silent"
+    fi
+
     sudo -u steamuser env \
         -u WAYLAND_DISPLAY \
         -u DBUS_SESSION_BUS_ADDRESS \
@@ -141,7 +150,7 @@ PYEOF
         vblank_mode=0 \
         PRESSURE_VESSEL_FILESYSTEMS_RW=/data/factorio \
         LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" \
-        dbus-run-session -- steam -cef-disable-gpu -cef-disable-gpu-compositing -applaunch "$APPID"
+        dbus-run-session -- steam $STEAM_ARGS -applaunch "$APPID"
     exit $?
 fi
 
