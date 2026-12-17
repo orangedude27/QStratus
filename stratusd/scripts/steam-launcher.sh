@@ -49,6 +49,7 @@ if [ "${STRATUSD_NO_STEAM:-0}" != "1" ] && command -v steam >/dev/null 2>&1 && i
         cp -a /root/.local/share/Steam/config /home/steamuser/.local/share/Steam/
     fi
     chown -R steamuser:steamuser /home/steamuser /data/factorio 2>/dev/null || true
+    find /data/steam ! -user steamuser -exec chown steamuser:steamuser {} + 2>/dev/null || true
     chmod -R a+rX /tmp/stratus-runtime 2>/dev/null || true
     chmod 777 /tmp/stratus-runtime 2>/dev/null || true
 
