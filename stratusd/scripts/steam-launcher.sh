@@ -61,6 +61,73 @@ if [ "${STRATUSD_NO_STEAM:-0}" != "1" ] && command -v steam >/dev/null 2>&1 && i
     chmod 666 /dev/dri/renderD* /dev/dri/card* 2>/dev/null || true
 
     # Wait for the Steam client + game process (keep launcher alive while game runs)
+    # Without an X11 WM on rootful Xwayland, fullscreen games can spawn inset
+    # (e.g. 32,32 1856x1016). Auto-maximize & focus any mapped game window.
+    WM_PID=""
+    if [ -S /tmp/.X11-unix/X10 ] && command -v python3 >/dev/null 2>&1; then
+        python3 - "$XW_DISPLAY" "$XW_GEOM" <<'PYEOF' &
+import ctypes, sys, time
+disp, geom = sys.argv[1].encode(), sys.argv[2]
+tw, th = [int(v) for v in geom.split("x", 1)]
+lib = ctypes.CDLL("libX11.so.6")
+lib.XOpenDisplay.restype = ctypes.c_void_p; lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+lib.XDefaultRootWindow.restype = ctypes.c_ulong; lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+lib.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)), ctypes.POINTER(ctypes.c_uint)]
+lib.XMoveResizeWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
+lib.XRaiseWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+lib.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+lib.XFree.argtypes = [ctypes.c_void_p]
+lib.XFlush.argtypes = [ctypes.c_void_p]
+class XWA(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("w", ctypes.c_int), ("h", ctypes.c_int),
+                ("bw", ctypes.c_int), ("depth", ctypes.c_int), ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong),
+                ("cls", ctypes.c_int), ("bg", ctypes.c_int), ("wg", ctypes.c_int), ("bs", ctypes.c_int),
+                ("bp", ctypes.c_ulong), ("bpx", ctypes.c_ulong), ("su", ctypes.c_int), ("cm", ctypes.c_ulong),
+                ("mi", ctypes.c_int), ("map_state", ctypes.c_int), ("aem", ctypes.c_long), ("yem", ctypes.c_long),
+                ("dnpm", ctypes.c_long), ("or_", ctypes.c_int), ("scr", ctypes.c_void_p)]
+lib.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XWA)]
+lib.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_char_p)]
+lib.XInternAtom.restype = ctypes.c_ulong; lib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+lib.XGetWindowProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long, ctypes.c_int, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_void_p)]
+d = lib.XOpenDisplay(disp)
+if not d:
+    sys.exit(0)
+root = lib.XDefaultRootWindow(d)
+steam_game = lib.XInternAtom(d, b"STEAM_GAME", 0)
+while True:
+    r = ctypes.c_ulong(); p = ctypes.c_ulong(); ch = ctypes.POINTER(ctypes.c_ulong)(); n = ctypes.c_uint()
+    if lib.XQueryTree(d, root, ctypes.byref(r), ctypes.byref(p), ctypes.byref(ch), ctypes.byref(n)):
+        for i in range(n.value):
+            w = ch[i]; a = XWA()
+            if not lib.XGetWindowAttributes(d, w, ctypes.byref(a)) or a.map_state != 2 or a.or_:
+                continue
+            if a.w < 400 or a.h < 300:
+                continue
+            at = ctypes.c_ulong(); af = ctypes.c_int(); ni = ctypes.c_ulong(); ba = ctypes.c_ulong(); prop = ctypes.c_void_p()
+            is_game = False
+            if lib.XGetWindowProperty(d, w, steam_game, 0, 1, 0, 0, ctypes.byref(at), ctypes.byref(af), ctypes.byref(ni), ctypes.byref(ba), ctypes.byref(prop)) == 0 and ni.value > 0:
+                is_game = True
+            if prop.value:
+                lib.XFree(prop)
+            if not is_game:
+                nm = ctypes.c_char_p()
+                if lib.XFetchName(d, w, ctypes.byref(nm)) and nm.value:
+                    s = nm.value.decode("utf-8", "ignore").lower()
+                    if s and "steam" not in s:
+                        is_game = True
+                    lib.XFree(ctypes.cast(nm, ctypes.c_void_p))
+            if is_game and (a.x != 0 or a.y != 0 or a.w != tw or a.h != th):
+                lib.XMoveResizeWindow(d, w, 0, 0, tw, th)
+                lib.XRaiseWindow(d, w)
+                lib.XSetInputFocus(d, w, 1, 0)
+                lib.XFlush(d)
+        if ch:
+            lib.XFree(ch)
+    time.sleep(0.5)
+PYEOF
+        WM_PID=$!
+        trap 'kill "$WM_PID" "$XW_PID" 2>/dev/null || true' EXIT INT TERM
+    fi
     sudo -u steamuser env \
         -u WAYLAND_DISPLAY \
         -u DBUS_SESSION_BUS_ADDRESS \
