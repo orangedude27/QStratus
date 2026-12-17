@@ -8,8 +8,6 @@ type ToastProps = {
   variant?: "default" | "destructive"
 }
 
-const toasts = useState<ToastProps[]>([])[1]
-
 export function useToast() {
   const [toastList, setToastList] = useState<ToastProps[]>([])
 
