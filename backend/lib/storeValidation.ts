@@ -68,6 +68,19 @@ export function validateUserRecord(data: unknown): ValidationResult {
     }
   }
 
+  if (user.Steam !== undefined) {
+    if (typeof user.Steam !== "object" || user.Steam === null || Array.isArray(user.Steam)) {
+      errors.push("Steam must be an object if provided")
+    } else {
+      const steam = user.Steam as Record<string, unknown>
+      for (const field of ["username", "passwordEncrypted", "steamId", "apiKeyEncrypted"]) {
+        if (steam[field] !== undefined && typeof steam[field] !== "string") {
+          errors.push(`Steam.${field} must be a string if provided`)
+        }
+      }
+    }
+  }
+
   return {
     valid: errors.length === 0,
     errors,

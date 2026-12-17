@@ -115,7 +115,16 @@ async function getContainerInspect(): Promise<{ State: { Status: string } } | nu
   }
 }
 
-export async function triggerDownload(appids: number[]): Promise<DownloadResult> {
+export type DownloadOptions = {
+  steamUser?: string
+  steamPassword?: string
+  steamGuardCode?: string
+}
+
+export async function triggerDownload(
+  appids: number[],
+  options: DownloadOptions = {},
+): Promise<DownloadResult> {
   if (appids.length === 0) {
     return { success: false, message: "No AppIDs provided", appids: [] }
   }
@@ -123,11 +132,18 @@ export async function triggerDownload(appids: number[]): Promise<DownloadResult>
   try {
     const gamesJson = JSON.stringify(appids)
 
+    const steamUser = options.steamUser ?? process.env.STEAM_USER ?? ""
+    const steamPassword = options.steamPassword ?? process.env.STEAM_PASSWORD ?? ""
+
     const env = [
       `GAMES=${gamesJson}`,
-      `STEAM_USER=${process.env.STEAM_USER || ""}`,
-      `STEAM_PASSWORD=${process.env.STEAM_PASSWORD || ""}`,
-    ].filter(Boolean)
+      `STEAM_USER=${steamUser}`,
+      `STEAM_PASSWORD=${steamPassword}`,
+    ]
+
+    if (options.steamGuardCode) {
+      env.push(`STEAM_GUARD_CODE=${options.steamGuardCode}`)
+    }
 
     await removeContainer()
 
@@ -137,7 +153,12 @@ export async function triggerDownload(appids: number[]): Promise<DownloadResult>
         Image: getSteamcmdImage(),
         Env: env,
         HostConfig: {
-          Binds: [`${getSharedVolume()}:/data/steam`],
+          Binds: [
+            `${getSharedVolume()}:/data/steam`,
+            // Persist SteamCMD login / Steam Guard sessions between runs.
+            `${process.env.STEAM_AUTH_VOLUME || "deploy_steam_auth"}:/root/.steam`,
+            `${process.env.STEAM_AUTH_LOCAL_VOLUME || "deploy_steam_auth_local"}:/root/.local/share/Steam`,
+          ],
           RestartPolicy: { Name: "no" },
         },
         AttachStdout: true,

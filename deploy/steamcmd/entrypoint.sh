@@ -1,18 +1,36 @@
 #!/bin/bash
 set -e
 
-STEAM_APPS="/steamcmd/steamapps"
+STEAM_DIR="${STEAM_DIR:-/data/steam}"
+STEAM_APPS="${STEAM_DIR}/steamapps"
 GAMES_JSON="${GAMES:-[]}"
 
 echo "=== SteamCMD Worker ==="
 echo "User: ${STEAM_USER:-anonymous}"
+echo "Install dir: ${STEAM_DIR}"
 echo "Games to download: $(echo "$GAMES_JSON" | jq 'length')"
 
+# Optional Steam Guard 2FA code passed from UI
+GUARD_ARGS=()
+if [ -n "${STEAM_GUARD_CODE:-}" ]; then
+    GUARD_ARGS=(+set_steam_guard_code "$STEAM_GUARD_CODE")
+fi
+
 # Login
-if [ -n "$STEAM_USER" ] && [ -n "$STEAM_PASSWORD" ]; then
+if [ -n "${STEAM_USER:-}" ] && [ -n "${STEAM_PASSWORD:-}" ]; then
     echo "Logging in as $STEAM_USER..."
     steamcmd \
+        "${GUARD_ARGS[@]}" \
         +login "$STEAM_USER" "$STEAM_PASSWORD" \
+        +quit || {
+        echo "ERROR: Steam login failed"
+        exit 1
+    }
+elif [ -n "${STEAM_USER:-}" ]; then
+    echo "Logging in as $STEAM_USER (cached session)..."
+    steamcmd \
+        "${GUARD_ARGS[@]}" \
+        +login "$STEAM_USER" \
         +quit || {
         echo "ERROR: Steam login failed"
         exit 1
@@ -37,8 +55,17 @@ for i in $(seq 0 $((GAME_COUNT - 1))); do
     echo ""
     echo "=== Downloading AppID $APPID ==="
     
+    LOGIN_ARGS=(+login anonymous)
+    if [ -n "${STEAM_USER:-}" ] && [ -n "${STEAM_PASSWORD:-}" ]; then
+        LOGIN_ARGS=(+login "$STEAM_USER" "$STEAM_PASSWORD")
+    elif [ -n "${STEAM_USER:-}" ]; then
+        LOGIN_ARGS=(+login "$STEAM_USER")
+    fi
+
     steamcmd \
-        +login "${STEAM_USER:-anonymous}" "${STEAM_PASSWORD:-}" \
+        "${GUARD_ARGS[@]}" \
+        +force_install_dir "$STEAM_DIR" \
+        "${LOGIN_ARGS[@]}" \
         +app_update "$APPID" validate \
         +quit
     

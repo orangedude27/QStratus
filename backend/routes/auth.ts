@@ -13,6 +13,8 @@ import {
   ControllerListUsers,
   ControllerLoginLocal,
   ControllerPatchMe,
+  ControllerPatchMeSteam,
+  ControllerDeleteMeSteam,
   ControllerRegisterLocal,
   ControllerLogout,
 } from "./authController.js"
@@ -37,6 +39,10 @@ router.post("/logout", generalRateLimiter, ControllerLogout)
 // Self-service profile / password / preferences
 router.get("/me", generalRateLimiter, ControllerGetMe)
 router.patch("/me", generalRateLimiter, ControllerPatchMe)
+
+// Self-service Steam credentials (encrypted at rest)
+router.patch("/me/steam", generalRateLimiter, requireAuth, ControllerPatchMeSteam)
+router.delete("/me/steam", generalRateLimiter, requireAuth, ControllerDeleteMeSteam)
 
 // Admin user management
 router.get("/users", generalRateLimiter, requireAuth, requireAdmin, ControllerListUsers)

@@ -14,6 +14,13 @@ export type UserPreferences = {
   showHud?: boolean
 }
 
+export type UserSteamConfig = {
+  username?: string
+  passwordEncrypted?: string
+  steamId?: string
+  apiKeyEncrypted?: string
+}
+
 export type UserRecord = {
   UserID: string
   Username: string
@@ -22,6 +29,7 @@ export type UserRecord = {
   PasswordHash?: string
   Role?: UserRole
   Preferences?: UserPreferences
+  Steam?: UserSteamConfig
   CreatedAt?: string
 }
 
@@ -227,7 +235,11 @@ export const getEffectiveRole = async (user: UserRecord): Promise<UserRole> => {
 
 export const updateUser = async (
   userId: string,
-  updates: Partial<Pick<UserRecord, "Username" | "Email" | "PasswordHash" | "Role" | "Preferences">>,
+  updates: Partial<
+    Pick<UserRecord, "Username" | "Email" | "PasswordHash" | "Role" | "Preferences">
+  > & {
+    Steam?: UserSteamConfig | null
+  },
 ): Promise<UserRecord | null> => {
   await ensureLoaded()
 
@@ -250,6 +262,13 @@ export const updateUser = async (
   }
   if (updates.Preferences !== undefined) {
     user.Preferences = { ...(user.Preferences || {}), ...updates.Preferences }
+  }
+  if (updates.Steam !== undefined) {
+    if (updates.Steam === null || Object.keys(updates.Steam).length === 0) {
+      delete user.Steam
+    } else {
+      user.Steam = { ...updates.Steam }
+    }
   }
 
   await persist()

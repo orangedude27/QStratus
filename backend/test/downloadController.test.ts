@@ -3,12 +3,14 @@ import request from "supertest"
 import express from "express"
 import { setupTestEnv, cleanupTestEnv, testAuthHeader } from "./setup.js"
 import downloadRoutes from "../routes/download.js"
+import authRoutes from "../routes/auth.js"
 import * as dockerTrigger from "../lib/dockerTrigger.js"
 
 function createApp() {
   const app = express()
   app.use(express.json())
   app.use("/games", downloadRoutes)
+  app.use("/auth", authRoutes)
   return app
 }
 
@@ -96,6 +98,41 @@ describe("POST /games/download", () => {
 
     expect(res.status).toBe(400)
     expect(res.body.error).toBe("Valid appids array is required")
+  })
+
+  it("should forward the user's stored Steam credentials and guard code", async () => {
+    vi.spyOn(dockerTrigger, "triggerDownload").mockResolvedValue({
+      success: true,
+      message: "Download started",
+      appids: [730],
+    })
+
+    // Register a real user and store Steam credentials, then download as them.
+    const registerRes = await request(app)
+      .post("/auth/local/register")
+      .send({ username: "dlsteam", password: "password123" })
+    const token = registerRes.body.token as string
+
+    await request(app)
+      .patch("/auth/me/steam")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ username: "dlsteam", password: "dl-pass", steamId: "76561198000000003" })
+
+    const res = await request(app)
+      .post("/games/download")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ appids: [730], steamGuardCode: "XY9ZK" })
+
+    expect(res.status).toBe(202)
+
+    const triggerSpy = vi.mocked(dockerTrigger.triggerDownload)
+    expect(triggerSpy).toHaveBeenCalledTimes(1)
+    const options = triggerSpy.mock.calls[0][1] as any
+    expect(options).toMatchObject({
+      steamUser: "dlsteam",
+      steamPassword: "dl-pass",
+      steamGuardCode: "XY9ZK",
+    })
   })
 
   it("should return 500 on unexpected error", async () => {

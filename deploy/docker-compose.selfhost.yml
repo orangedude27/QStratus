@@ -86,6 +86,8 @@ services:
       - GAMES=${STEAMCMD_GAMES:-[]}
     volumes:
       - steam_data:/data/steam
+      - steam_auth:/root/.steam
+      - steam_auth_local:/root/.local/share/Steam
     restart: "no"
     profiles:
       - steam
@@ -107,4 +109,6 @@ services:
 volumes:
   backend_data:
   steam_data:
+  steam_auth:
+  steam_auth_local:
   caddy_data:

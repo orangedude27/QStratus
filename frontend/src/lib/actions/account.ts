@@ -97,6 +97,49 @@ export async function updateMyProfile(
   return user
 }
 
+export async function updateMySteam(payload: {
+  username?: string
+  password?: string | null
+  steamId?: string
+  apiKey?: string | null
+}): Promise<AuthUser> {
+  const response = await fetch(getBackendPath("/auth/me/steam"), {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      ...getAuthorizationHeaders(),
+    },
+    body: JSON.stringify(payload),
+  })
+
+  const data = await parseJson(response)
+  await ensureOk(response, data, "Request failed")
+
+  const user = getUserFromPayload(data)
+  if (!user) {
+    throw new Error("Updated user missing from response")
+  }
+
+  return user
+}
+
+export async function clearMySteam(): Promise<AuthUser> {
+  const response = await fetch(getBackendPath("/auth/me/steam"), {
+    method: "DELETE",
+    headers: getAuthorizationHeaders(),
+  })
+
+  const data = await parseJson(response)
+  await ensureOk(response, data, "Request failed")
+
+  const user = getUserFromPayload(data)
+  if (!user) {
+    throw new Error("Updated user missing from response")
+  }
+
+  return user
+}
+
 export async function listUsers(): Promise<AuthUser[]> {
   const response = await fetch(getBackendPath("/auth/users"), {
     method: "GET",

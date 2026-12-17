@@ -8,9 +8,21 @@ import {
   getAllGamesWithSource,
   deleteGame,
   getGameByAppId,
+  getUserById,
 } from "../lib/localStore.js"
 import { scanSteamLibrary } from "../lib/steamScanner.js"
 import { fetchSteamDBMetadata } from "../lib/steamdb.js"
+import { decryptSecret } from "../lib/crypto.js"
+import type { Token } from "../lib/authToken.js"
+
+type SteamOwnedGame = {
+  appid: number
+  name?: string
+  playtime_minutes?: number
+}
+
+const STEAM_HEADER_URL = (appid: number) =>
+  `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`
 
 type GameItem = {
   GameID: string // Partition key
@@ -119,6 +131,78 @@ export const ControllerGetDiscovered = async (
   } catch (err) {
     console.error("Error fetching discovered games:", err)
     res.status(500).json({ error: "Failed to fetch discovered games" })
+  }
+}
+
+export const ControllerGetOwnedSteamGames = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    const userId = (req as Request & { user?: Token }).user?.userId
+    if (!userId) {
+      res.status(401).json({ error: "Authentication required" })
+      return
+    }
+
+    const user = await getUserById(userId)
+    if (!user?.Steam?.steamId || !user?.Steam?.apiKeyEncrypted) {
+      res
+        .status(400)
+        .json({
+          error: "SteamID and Steam Web API key must be configured in Settings first.",
+        })
+      return
+    }
+
+    let apiKey: string
+    try {
+      apiKey = decryptSecret(user.Steam.apiKeyEncrypted!)
+    } catch {
+      res
+        .status(400)
+        .json({
+          error: "SteamID and Steam Web API key must be configured in Settings first.",
+        })
+      return
+    }
+
+    const params = new URLSearchParams({
+      key: apiKey,
+      steamid: user.Steam.steamId,
+      include_appinfo: "1",
+      include_played_free_games: "1",
+      format: "json",
+    })
+
+    const response = await fetch(
+      `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?${params.toString()}`,
+    )
+    if (!response.ok) {
+      res.status(502).json({ error: "Steam Web API request failed" })
+      return
+    }
+
+    const data = (await response.json()) as {
+      response?: { games?: SteamOwnedGame[] }
+    }
+
+    const installed = await scanSteamLibrary()
+    const installedAppIds = installed.map((game) => game.appid)
+
+    const games = (data.response?.games || [])
+      .map((game) => ({
+        appid: game.appid,
+        name: game.name || `Game ${game.appid}`,
+        playtimeMinutes: game.playtime_minutes ?? 0,
+        headerUrl: STEAM_HEADER_URL(game.appid),
+      }))
+      .sort((a, b) => b.playtimeMinutes - a.playtimeMinutes)
+
+    res.status(200).json({ games, installedAppIds })
+  } catch (err) {
+    console.error("Error fetching owned Steam games:", err)
+    res.status(500).json({ error: "Failed to fetch owned Steam games" })
   }
 }
 

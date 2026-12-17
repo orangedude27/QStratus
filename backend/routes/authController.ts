@@ -23,6 +23,8 @@ import {
   getTokenFromAuthorizationHeader,
   verifyAuthToken,
 } from "../lib/authToken.js"
+import { encryptSecret } from "../lib/crypto.js"
+import type { UserSteamConfig } from "../lib/localStore.js"
 
 const scrypt = promisify(scryptCallback)
 
@@ -57,6 +59,13 @@ const toPublicUser = async (user: UserRecord) => {
     Preferences: {
       ...DEFAULT_PREFERENCES,
       ...(user.Preferences || {}),
+    },
+    // Never expose encrypted secrets — only presence flags.
+    Steam: {
+      username: user.Steam?.username || "",
+      hasPassword: Boolean(user.Steam?.passwordEncrypted),
+      steamId: user.Steam?.steamId || "",
+      hasApiKey: Boolean(user.Steam?.apiKeyEncrypted),
     },
   }
 }
@@ -687,5 +696,107 @@ export const ControllerAdminCreateUser = async (
     return res.status(201).json({ user: await toPublicUser(createdUser) })
   } catch (error: any) {
     return res.status(400).json({ error: error.message })
+  }
+}
+
+export const ControllerPatchMeSteam = async (
+  req: Request,
+  res: Response,
+): Promise<any> => {
+  try {
+    const token = getTokenFromAuthorizationHeader(req)
+    const decodedToken = verifyAuthToken(token)
+    const user = await getUserById(decodedToken.userId)
+
+    if (!user) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    const { username, password, steamId, apiKey } = req.body as {
+      username?: string
+      password?: string | null
+      steamId?: string
+      apiKey?: string | null
+    }
+
+    const steam: UserSteamConfig = { ...(user.Steam || {}) }
+
+    if (username !== undefined) {
+      if (typeof username !== "string") {
+        return res.status(400).json({ error: "Steam username must be a string" })
+      }
+      steam.username = username.trim()
+    }
+
+    if (password !== undefined) {
+      if (password === null) {
+        delete steam.passwordEncrypted
+      } else if (typeof password !== "string") {
+        return res
+          .status(400)
+          .json({ error: "Steam password must be a string or null" })
+      } else if (password.length > 0) {
+        // Empty string means "leave blank to keep existing" — no change.
+        steam.passwordEncrypted = encryptSecret(password)
+      }
+    }
+
+    if (steamId !== undefined) {
+      if (typeof steamId !== "string") {
+        return res.status(400).json({ error: "SteamID must be a string" })
+      }
+      const trimmedSteamId = steamId.trim()
+      if (trimmedSteamId.length > 0 && !/^\d{1,32}$/.test(trimmedSteamId)) {
+        return res
+          .status(400)
+          .json({ error: "SteamID must be a numeric SteamID (digits only)" })
+      }
+      steam.steamId = trimmedSteamId
+    }
+
+    if (apiKey !== undefined) {
+      if (apiKey === null) {
+        delete steam.apiKeyEncrypted
+      } else if (typeof apiKey !== "string") {
+        return res
+          .status(400)
+          .json({ error: "Steam API key must be a string or null" })
+      } else if (apiKey.length > 0) {
+        steam.apiKeyEncrypted = encryptSecret(apiKey)
+      }
+    }
+
+    const updated = await updateUser(user.UserID, { Steam: steam })
+    if (!updated) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    return res.status(200).json({ user: await toPublicUser(updated) })
+  } catch (error: any) {
+    return res.status(401).json({ error: error.message })
+  }
+}
+
+export const ControllerDeleteMeSteam = async (
+  req: Request,
+  res: Response,
+): Promise<any> => {
+  try {
+    const token = getTokenFromAuthorizationHeader(req)
+    const decodedToken = verifyAuthToken(token)
+    const user = await getUserById(decodedToken.userId)
+
+    if (!user) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    const updated = await updateUser(user.UserID, { Steam: null })
+    if (!updated) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    return res.status(200).json({ user: await toPublicUser(updated) })
+  } catch (error: any) {
+    return res.status(401).json({ error: error.message })
   }
 }

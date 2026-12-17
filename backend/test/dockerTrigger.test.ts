@@ -304,6 +304,114 @@ describe("triggerDownload", () => {
     expect(createBody.HostConfig.Binds).toContain("deploy_steam_data:/data/steam")
   })
 
+  it("should bind Steam auth volumes so SteamCMD sessions persist", async () => {
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.HostConfig.Binds).toContain("deploy_steam_auth:/root/.steam")
+    expect(createBody.HostConfig.Binds).toContain(
+      "deploy_steam_auth_local:/root/.local/share/Steam",
+    )
+  })
+
+  it("should honor STEAM_AUTH_VOLUME and STEAM_AUTH_LOCAL_VOLUME overrides", async () => {
+    process.env.STEAM_AUTH_VOLUME = "my_auth_vol"
+    process.env.STEAM_AUTH_LOCAL_VOLUME = "my_auth_local"
+
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.HostConfig.Binds).toContain("my_auth_vol:/root/.steam")
+    expect(createBody.HostConfig.Binds).toContain(
+      "my_auth_local:/root/.local/share/Steam",
+    )
+  })
+
+  it("should prefer per-call Steam credentials over env fallbacks", async () => {
+    process.env.STEAM_USER = "envuser"
+    process.env.STEAM_PASSWORD = "envpass"
+
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730], {
+      steamUser: "peruser",
+      steamPassword: "perpass",
+    })
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.Env).toContain("STEAM_USER=peruser")
+    expect(createBody.Env).toContain("STEAM_PASSWORD=perpass")
+  })
+
+  it("should add STEAM_GUARD_CODE env when a guard code is provided", async () => {
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730], { steamGuardCode: "AB1CD" })
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.Env).toContain("STEAM_GUARD_CODE=AB1CD")
+  })
+
+  it("should not add STEAM_GUARD_CODE when no guard code is provided", async () => {
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.Env.some((e: string) => e.startsWith("STEAM_GUARD_CODE"))).toBe(
+      false,
+    )
+  })
+
   it("should use STEAM_DATA_VOLUME for Binds when set", async () => {
     process.env.STEAM_DATA_VOLUME = "custom_steam_volume"
 

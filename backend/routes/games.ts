@@ -5,6 +5,7 @@ import {
   ControllerGetByID,
   ControllerScanSteam,
   ControllerGetDiscovered,
+  ControllerGetOwnedSteamGames,
   ControllerClaimGame,
   ControllerCreateGame,
   ControllerDeleteGame,
@@ -18,6 +19,8 @@ router.get("/", ControllerGetAll)
 router.post("/scan", requireAuth, ControllerScanSteam)
 
 router.get("/discovered", ControllerGetDiscovered)
+
+router.get("/steam/owned", requireAuth, ControllerGetOwnedSteamGames)
 
 router.post("/discovered/:appid/claim", requireAuth, ControllerClaimGame)
 

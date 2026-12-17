@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import {
   CheckCircle2,
+  CloudDownload,
   Crown,
   Gamepad2,
   ShieldAlert,
@@ -20,8 +21,10 @@ import {
   adminCreateUser,
   adminDeleteUser,
   adminUpdateUser,
+  clearMySteam,
   listUsers,
   updateMyProfile,
+  updateMySteam,
 } from "@/lib/actions/account"
 import {
   DEFAULT_USER_PREFERENCES,
@@ -30,7 +33,7 @@ import {
   type UserPreferences,
 } from "@/lib/types"
 
-type SettingsTab = "profile" | "stream" | "users"
+type SettingsTab = "profile" | "stream" | "steam" | "users"
 
 export default function SettingsPage() {
   const { user, refreshUser } = useAuth()
@@ -65,6 +68,16 @@ function SettingsTabs({
   const isAdmin = user.Role === "admin"
   const [tab, setTab] = useState<SettingsTab>("profile")
 
+  useEffect(() => {
+    // Read the query string directly so deep links like /settings?tab=steam
+    // work without requiring a Suspense boundary around useSearchParams().
+    const params = new URLSearchParams(window.location.search)
+    const initial = params.get("tab")
+    if (initial === "steam") {
+      setTab("steam")
+    }
+  }, [])
+
   return (
     <>
       <div
@@ -80,6 +93,10 @@ function SettingsTabs({
           <Gamepad2 className='mr-1.5 h-3.5 w-3.5' />
           Stream Preferences
         </TabButton>
+        <TabButton active={tab === "steam"} onClick={() => setTab("steam")}>
+          <CloudDownload className='mr-1.5 h-3.5 w-3.5' />
+          Steam
+        </TabButton>
         {isAdmin && (
           <TabButton active={tab === "users"} onClick={() => setTab("users")}>
             <Crown className='mr-1.5 h-3.5 w-3.5' />
@@ -94,6 +111,9 @@ function SettingsTabs({
         )}
         {tab === "stream" && (
           <StreamPreferencesTab user={user} onRefreshUser={onRefreshUser} />
+        )}
+        {tab === "steam" && (
+          <SteamTab user={user} onRefreshUser={onRefreshUser} />
         )}
         {tab === "users" && isAdmin && <UsersTab user={user} />}
       </div>
@@ -581,6 +601,233 @@ function StreamPreferencesTab({
           </li>
         </ul>
       </Card>
+    </div>
+  )
+}
+
+function SteamTab({
+  user,
+  onRefreshUser,
+}: Readonly<{
+  user: AuthUser
+  onRefreshUser: () => Promise<void>
+}>) {
+  const steam = user.Steam
+
+  const [steamUsername, setSteamUsername] = useState(steam?.username ?? "")
+  const [steamPassword, setSteamPassword] = useState("")
+  const [steamId, setSteamId] = useState(steam?.steamId ?? "")
+  const [apiKey, setApiKey] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const [banner, setBanner] = useState<{
+    kind: "success" | "error"
+    message: string
+  } | null>(null)
+
+  useEffect(() => {
+    setSteamUsername(user.Steam?.username ?? "")
+    setSteamId(user.Steam?.steamId ?? "")
+  }, [user.Steam?.username, user.Steam?.steamId])
+
+  const handleSave = async () => {
+    setSaving(true)
+    setBanner(null)
+
+    try {
+      // Empty password/apiKey fields are omitted so previously saved secrets
+      // stay intact on the server.
+      await updateMySteam({
+        username: steamUsername.trim(),
+        ...(steamPassword !== "" ? { password: steamPassword } : {}),
+        steamId: steamId.trim(),
+        ...(apiKey !== "" ? { apiKey } : {}),
+      })
+      setSteamPassword("")
+      setApiKey("")
+      await onRefreshUser()
+      setBanner({ kind: "success", message: "Steam settings saved." })
+    } catch (error) {
+      setBanner({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Failed to save Steam settings.",
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleClear = async () => {
+    setClearing(true)
+    setBanner(null)
+
+    try {
+      await clearMySteam()
+      setSteamPassword("")
+      setApiKey("")
+      setConfirmClear(false)
+      await onRefreshUser()
+      setBanner({ kind: "success", message: "Steam credentials cleared." })
+    } catch (error) {
+      setBanner({
+        kind: "error",
+        message:
+          error instanceof Error ? error.message : "Failed to clear Steam credentials.",
+      })
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  return (
+    <div className='flex flex-col gap-5'>
+      <Card
+        title='Steam Account (SteamCMD Downloads)'
+        description={
+          steam?.username
+            ? `Downloads run anonymously as "${steam.username}".`
+            : "Credentials used by the server to run SteamCMD downloads on your behalf."
+        }
+      >
+        <div className='grid gap-4'>
+          <div className='grid gap-1.5 sm:max-w-sm'>
+            <Label htmlFor='steam-username'>Steam Username</Label>
+            <Input
+              id='steam-username'
+              value={steamUsername}
+              onChange={(event) => setSteamUsername(event.target.value)}
+              autoComplete='off'
+              placeholder='Steam login name'
+            />
+          </div>
+          <div className='grid gap-1.5 sm:max-w-sm'>
+            <Label htmlFor='steam-password'>Steam Password</Label>
+            <Input
+              id='steam-password'
+              type='password'
+              value={steamPassword}
+              onChange={(event) => setSteamPassword(event.target.value)}
+              autoComplete='new-password'
+              placeholder={
+                steam?.hasPassword
+                  ? "Saved — leave blank to keep"
+                  : "Enter Steam password"
+              }
+            />
+          </div>
+        </div>
+
+        <p className='mt-3 text-xs text-muted-foreground'>
+          Passwords and API keys are encrypted at rest on the server and never
+          sent back to the browser.
+        </p>
+        <p className='mt-1.5 text-xs text-muted-foreground'>
+          If your account uses Steam Guard, approve the sign-in in the Steam
+          Mobile App or enter the 2FA code in Discover when starting a
+          download.
+        </p>
+      </Card>
+
+      <Card
+        title='Steam Web API (Optional — Browse Owned Games)'
+        description='Lets QStratus list the games owned on your Steam account so you can pick them in Discover.'
+      >
+        <div className='grid gap-4'>
+          <div className='grid gap-1.5 sm:max-w-sm'>
+            <Label htmlFor='steam-steamid'>64-bit SteamID</Label>
+            <Input
+              id='steam-steamid'
+              value={steamId}
+              onChange={(event) => setSteamId(event.target.value)}
+              autoComplete='off'
+              placeholder='76561198000000000'
+            />
+            <p className='text-xs text-muted-foreground'>
+              Find your 64-bit SteamID at{" "}
+              <a
+                href='https://steamid.io'
+                target='_blank'
+                rel='noopener noreferrer'
+                className='underline underline-offset-2 hover:text-foreground'
+              >
+                steamid.io
+              </a>{" "}
+              or in your Steam Account Details.
+            </p>
+          </div>
+          <div className='grid gap-1.5 sm:max-w-sm'>
+            <Label htmlFor='steam-api-key'>Steam Web API Key</Label>
+            <Input
+              id='steam-api-key'
+              type='password'
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              autoComplete='new-password'
+              placeholder={
+                steam?.hasApiKey
+                  ? "Saved — leave blank to keep"
+                  : "Enter Steam Web API key"
+              }
+            />
+            <p className='text-xs text-muted-foreground'>
+              Get a key at{" "}
+              <a
+                href='https://steamcommunity.com/dev/apikey'
+                target='_blank'
+                rel='noopener noreferrer'
+                className='underline underline-offset-2 hover:text-foreground'
+              >
+                steamcommunity.com/dev/apikey
+              </a>
+              .
+            </p>
+          </div>
+        </div>
+      </Card>
+
+      <div className='flex flex-wrap items-center gap-2'>
+        <Button size='sm' disabled={saving || clearing} onClick={handleSave}>
+          {saving ? "Saving…" : "Save Steam Settings"}
+        </Button>
+
+        {(steam?.username || steam?.hasPassword || steam?.steamId || confirmClear) &&
+          (confirmClear ? (
+            <>
+              <Button
+                size='sm'
+                variant='destructive'
+                disabled={saving || clearing}
+                onClick={handleClear}
+              >
+                {clearing ? "Clearing…" : "Confirm Clear"}
+              </Button>
+              <Button
+                size='sm'
+                variant='ghost'
+                disabled={saving || clearing}
+                onClick={() => setConfirmClear(false)}
+              >
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={saving || clearing}
+              onClick={() => setConfirmClear(true)}
+            >
+              <Trash2 className='mr-1.5 h-3.5 w-3.5' />
+              Clear Credentials
+            </Button>
+          ))}
+      </div>
+
+      {banner && <Banner kind={banner.kind} message={banner.message} />}
     </div>
   )
 }

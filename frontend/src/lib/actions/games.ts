@@ -1,4 +1,4 @@
-import { GameType, DiscoveredGameType, ScanResult } from "../types"
+import { GameType, DiscoveredGameType, ScanResult, OwnedSteamGame } from "../types"
 import { getBackendPath } from "@/lib/backend/getBackendPath"
 
 // Must match AUTH_TOKEN_STORAGE_KEY in frontend/src/components/auth/AuthProvider.tsx
@@ -189,7 +189,7 @@ export async function deleteGame(gameId: string): Promise<boolean> {
   }
 }
 
-export async function downloadGames(appids: number[]): Promise<{ success: boolean; message: string } | null> {
+export async function downloadGames(appids: number[], steamGuardCode?: string): Promise<{ success: boolean; message: string } | null> {
   try {
     const response = await fetch(getBackendPath("/games/download"), {
       method: "POST",
@@ -197,7 +197,12 @@ export async function downloadGames(appids: number[]): Promise<{ success: boolea
         "Content-Type": "application/json",
         ...getAuthorizationHeaders(),
       },
-      body: JSON.stringify({ appids }),
+      body: JSON.stringify({
+        appids,
+        ...(steamGuardCode && steamGuardCode.trim() !== ""
+          ? { steamGuardCode: steamGuardCode.trim() }
+          : {}),
+      }),
       cache: "no-store",
     })
 
@@ -212,6 +217,35 @@ export async function downloadGames(appids: number[]): Promise<{ success: boolea
   } catch (error) {
     console.error("Failed to trigger download:", error);
     return { success: false, message: "Failed to trigger download" };
+  }
+}
+
+export async function getOwnedSteamGames(): Promise<{
+  games: OwnedSteamGame[]
+  installedAppIds: number[]
+} | null> {
+  try {
+    const response = await fetch(getBackendPath("/games/steam/owned"), {
+      method: "GET",
+      headers: {
+        ...getAuthorizationHeaders(),
+      },
+      cache: "no-store",
+    })
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error("Error fetching owned Steam games:", errorText);
+      throw new Error(`HTTP error! Status: ${response.status}`);
+    }
+
+    const data = await response.json();
+    const games = Array.isArray(data?.games) ? (data.games as OwnedSteamGame[]) : [];
+    const installedAppIds = Array.isArray(data?.installedAppIds) ? (data.installedAppIds as number[]) : [];
+    return { games, installedAppIds };
+  } catch (error) {
+    console.error("Failed to fetch owned Steam games:", error);
+    return null;
   }
 }
 

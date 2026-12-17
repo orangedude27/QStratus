@@ -40,6 +40,20 @@ export type UserPreferences = {
   showHud: boolean; // default true
 };
 
+export type UserSteamSummary = {
+  username: string;
+  hasPassword: boolean;
+  steamId: string;
+  hasApiKey: boolean;
+};
+
+export type OwnedSteamGame = {
+  appid: number;
+  name: string;
+  playtimeMinutes: number;
+  headerUrl: string;
+};
+
 export type AuthUser = {
   UserID: string;
   Username: string;
@@ -47,6 +61,7 @@ export type AuthUser = {
   AuthProvider?: 'google' | 'local';
   Role?: 'admin' | 'user';
   Preferences?: UserPreferences;
+  Steam?: UserSteamSummary;
 };
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {

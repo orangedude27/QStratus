@@ -1,5 +1,6 @@
 import { unlink, access } from "fs/promises"
 import path from "path"
+import { randomUUID } from "crypto"
 import jwt from "jsonwebtoken"
 import { clearStore } from "../lib/rateLimiter.js"
 import { resetStore } from "../lib/localStore.js"
@@ -31,7 +32,11 @@ const ensureDeleted = async (file: string) => {
 
 export const setupTestEnv = async () => {
   const testDir = path.resolve(process.cwd(), "test")
-  const dataFile = path.join(testDir, "test_store.json")
+  // Unique per test file/run so parallel vitest workers never share a store file.
+  const dataFile = path.join(
+    testDir,
+    `test_store_${process.pid}_${randomUUID()}.json`,
+  )
   const seedFile = path.join(process.cwd(), "data", "games.json")
 
   process.env.AUTH_SECRET = TEST_AUTH_SECRET

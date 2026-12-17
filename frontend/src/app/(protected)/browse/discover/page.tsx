@@ -1,21 +1,26 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
-import { RefreshCw, Plus, Download, CloudDownload } from "lucide-react"
+import { useState, useEffect } from "react"
+import Link from "next/link"
+import { RefreshCw, Plus, Download, CloudDownload, Library, ExternalLink, ShieldCheck } from "lucide-react"
 
 import { ControllerNavigationBoundary } from "@/components/controller-navigation-boundary"
 import { CardContent, CardTitle, CardDescription } from "@/components/ui/card"
 import { HoverCard } from "@/components/ui/hover-card"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { toast } from "@/hooks/use-toast"
 import { DownloadProgress } from "@/components/download-progress"
+import { useAuth } from "@/components/auth/AuthProvider"
+import GameCover from "@/components/GameCover"
 
-import { scanSteamGames, getDiscoveredGames, claimGame, downloadGames } from "@/lib/actions/games"
+import { scanSteamGames, getDiscoveredGames, claimGame, downloadGames, getOwnedSteamGames } from "@/lib/actions/games"
 import { isStaticExport } from "@/lib/static-export"
-import { GameType, DiscoveredGameType, ScanResult } from "@/lib/types"
+import { GameType, DiscoveredGameType, ScanResult, OwnedSteamGame } from "@/lib/types"
 
 export default function Discover() {
+  const { user } = useAuth()
   const [discovered, setDiscovered] = useState<DiscoveredGameType[]>([])
   const [existing, setExisting] = useState<GameType[]>([])
   const [loading, setLoading] = useState(false)
@@ -23,6 +28,18 @@ export default function Discover() {
   const [downloading, setDownloading] = useState(false)
   const [downloadAppIds, setDownloadAppIds] = useState<number[]>([])
   const [claimedAppIds, setClaimedAppIds] = useState<Set<string>>(new Set())
+
+  const [appIdInput, setAppIdInput] = useState("")
+  const [guardCode, setGuardCode] = useState("")
+
+  const [ownedGames, setOwnedGames] = useState<OwnedSteamGame[] | null>(null)
+  const [installedAppIds, setInstalledAppIds] = useState<number[]>([])
+  const [loadingOwned, setLoadingOwned] = useState(false)
+  const [ownedError, setOwnedError] = useState<string | null>(null)
+  const [ownedFilter, setOwnedFilter] = useState("")
+
+  const steam = user?.Steam
+  const steamApiReady = Boolean(steam?.steamId && steam?.hasApiKey)
 
   useEffect(() => {
     if (isStaticExport) return
@@ -94,34 +111,78 @@ export default function Discover() {
     }
   }
 
-  async function handleDownload(appids: number[]) {
+  async function handleDownload(appids: number[], steamGuardCode?: string): Promise<boolean> {
+    if (appids.length === 0) return false
     setDownloading(true)
-    setDownloadAppIds(appids)
+    setDownloadAppIds((prev) => [...prev, ...appids.filter((id) => !prev.includes(id))])
     try {
-      const result = await downloadGames(appids)
+      const result = await downloadGames(appids, steamGuardCode)
       if (!result || !result.success) {
         toast({
           title: "Download failed",
           description: result?.message || "Could not start download. Make sure SteamCMD is enabled in your deployment.",
           variant: "destructive",
         })
-        setDownloadAppIds([])
-      } else {
-        toast({
-          title: "Download started",
-          description: `Downloading ${appids.length} game${appids.length > 1 ? "s" : ""}...`,
-        })
+        setDownloadAppIds((prev) => prev.filter((id) => !appids.includes(id)))
+        return false
       }
+      toast({
+        title: "Download started",
+        description: `Downloading ${appids.length} game${appids.length > 1 ? "s" : ""}...`,
+      })
+      return true
     } catch (err) {
       toast({
         title: "Download failed",
         description: "Could not start download. Make sure SteamCMD is enabled in your deployment.",
         variant: "destructive",
       })
-      setDownloadAppIds([])
+      setDownloadAppIds((prev) => prev.filter((id) => !appids.includes(id)))
+      return false
     } finally {
       setDownloading(false)
     }
+  }
+
+  async function handleDownloadByAppId() {
+    const appid = Number(appIdInput.trim())
+    if (!Number.isInteger(appid) || appid <= 0) {
+      toast({
+        title: "Invalid Steam AppID",
+        description: "Enter a positive integer AppID (for example 427520).",
+        variant: "destructive",
+      })
+      return
+    }
+
+    const ok = await handleDownload([appid], guardCode.trim() || undefined)
+    if (ok) {
+      setGuardCode("")
+    }
+  }
+
+  async function handleLoadOwned() {
+    setLoadingOwned(true)
+    setOwnedError(null)
+    try {
+      const result = await getOwnedSteamGames()
+      if (result) {
+        setOwnedGames(result.games)
+        setInstalledAppIds(result.installedAppIds)
+      } else {
+        setOwnedError("Failed to load your Steam library. Check your SteamID and API key in Settings.")
+      }
+    } catch (err) {
+      setOwnedError("Failed to load your Steam library. Please try again later.")
+    } finally {
+      setLoadingOwned(false)
+    }
+  }
+
+  function formatPlaytime(minutes: number): string {
+    if (!minutes || minutes <= 0) return "Unplayed"
+    if (minutes < 60) return `${minutes} min`
+    return `${Math.round(minutes / 60)} hrs`
   }
 
   function formatSize(bytes: number): string {
@@ -135,6 +196,15 @@ export default function Discover() {
   }
 
   const downloadableAppIds = discovered.map((g) => g.appid)
+
+  const downloadGameNames = Object.fromEntries([
+    ...discovered.map((g) => [g.appid, g.name] as const),
+    ...(ownedGames ?? []).map((g) => [g.appid, g.name] as const),
+  ])
+
+  const filteredOwnedGames = (ownedGames ?? []).filter((game) =>
+    game.name.toLowerCase().includes(ownedFilter.trim().toLowerCase()),
+  )
 
   return (
     <div data-controller-scope='discover'>
@@ -159,10 +229,172 @@ export default function Discover() {
           Scan your Steam library to discover games. Claim them to add to your catalog, then download for streaming.
         </p>
 
+        <section className='mb-6 rounded-lg border border-border bg-card p-6'>
+          <div className='mb-4 flex items-center gap-2'>
+            <CloudDownload className='h-5 w-5 text-primary' />
+            <h3 className='text-lg font-semibold'>Download by AppID</h3>
+          </div>
+          <div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
+            <div className='flex-1'>
+              <label htmlFor='discover-appid' className='mb-1.5 block text-sm font-medium'>
+                Steam AppID
+              </label>
+              <Input
+                id='discover-appid'
+                inputMode='numeric'
+                placeholder='427520'
+                value={appIdInput}
+                onChange={(event) => setAppIdInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void handleDownloadByAppId()
+                }}
+              />
+            </div>
+            <div className='flex-1'>
+              <label htmlFor='discover-guard-code' className='mb-1.5 block text-sm font-medium'>
+                Steam Guard Code <span className='font-normal text-muted-foreground'>(optional)</span>
+              </label>
+              <Input
+                id='discover-guard-code'
+                autoComplete='one-time-code'
+                placeholder='2FA code'
+                value={guardCode}
+                onChange={(event) => setGuardCode(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void handleDownloadByAppId()
+                }}
+              />
+            </div>
+            <Button onClick={handleDownloadByAppId} disabled={downloading}>
+              <Download className='h-4 w-4 mr-2' />
+              Download
+            </Button>
+          </div>
+          <p className='mt-3 text-xs text-muted-foreground'>
+            {steam?.username ? (
+              <span className='inline-flex items-center gap-1.5'>
+                <ShieldCheck className='h-3.5 w-3.5 text-emerald-400' />
+                Using Steam account: <span className='font-medium text-foreground'>{steam.username}</span>
+              </span>
+            ) : (
+              <>
+                No Steam account saved — anonymous/free-to-play only.{" "}
+                <Link
+                  href='/settings?tab=steam'
+                  className='underline underline-offset-2 hover:text-foreground'
+                >
+                  Add credentials in Settings →
+                </Link>
+              </>
+            )}
+          </p>
+        </section>
+
+        <section className='mb-8 rounded-lg border border-border bg-card p-6'>
+          <div className='mb-4 flex items-center gap-2'>
+            <Library className='h-5 w-5 text-primary' />
+            <h3 className='text-lg font-semibold'>My Steam Library</h3>
+          </div>
+
+          {steamApiReady ? (
+            ownedGames === null ? (
+              <div className='flex flex-col items-start gap-3'>
+                <p className='text-sm text-muted-foreground'>
+                  Load the games owned by your Steam account to install them directly.
+                </p>
+                <Button onClick={handleLoadOwned} disabled={loadingOwned} variant='outline'>
+                  {loadingOwned ? (
+                    <RefreshCw className='h-4 w-4 mr-2 animate-spin' />
+                  ) : (
+                    <Library className='h-4 w-4 mr-2' />
+                  )}
+                  {loadingOwned ? "Loading…" : "Load Owned Games"}
+                </Button>
+                {ownedError && <p className='text-sm text-red-400'>{ownedError}</p>}
+              </div>
+            ) : (
+              <div className='flex flex-col gap-4'>
+                <Input
+                  aria-label='Filter owned games'
+                  placeholder='Search your library…'
+                  value={ownedFilter}
+                  onChange={(event) => setOwnedFilter(event.target.value)}
+                  className='sm:max-w-sm'
+                />
+                {filteredOwnedGames.length === 0 ? (
+                  <p className='py-6 text-center text-sm text-muted-foreground'>
+                    No owned games match your search.
+                  </p>
+                ) : (
+                  <div className='grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6'>
+                    {filteredOwnedGames.map((game) => {
+                      const installed = installedAppIds.includes(game.appid)
+                      return (
+                        <div
+                          key={game.appid}
+                          className='overflow-hidden rounded-lg border border-border bg-card'
+                        >
+                          <div className='relative aspect-video w-full bg-muted'>
+                            <GameCover
+                              title={game.name}
+                              src={game.headerUrl || null}
+                              className='h-full w-full'
+                              imgClassName='h-full w-full object-cover'
+                            />
+                            {installed && (
+                              <span className='absolute right-2 top-2 rounded-full border border-emerald-400/30 bg-emerald-500/90 px-2 py-0.5 text-[11px] font-semibold text-white'>
+                                Installed
+                              </span>
+                            )}
+                          </div>
+                          <div className='flex flex-col gap-2 p-3'>
+                            <div>
+                              <p className='line-clamp-1 text-sm font-medium' title={game.name}>
+                                {game.name}
+                              </p>
+                              <p className='text-xs text-muted-foreground'>
+                                {formatPlaytime(game.playtimeMinutes)}
+                              </p>
+                            </div>
+                            {!installed && (
+                              <Button
+                                onClick={() => void handleDownload([game.appid], guardCode.trim() || undefined)}
+                                disabled={downloading}
+                                variant='outline'
+                                size='sm'
+                                className='w-full'
+                              >
+                                <Download className='h-3.5 w-3.5 mr-1.5' />
+                                Download
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )
+          ) : (
+            <div className='flex flex-col items-start gap-3 rounded-xl border border-dashed border-border/70 bg-muted/20 px-5 py-6'>
+              <p className='text-sm text-muted-foreground'>
+                Connect your Steam Web API key to browse and install the games you own.
+              </p>
+              <Button variant='outline' size='sm' asChild>
+                <Link href='/settings?tab=steam'>
+                  <ExternalLink className='h-3.5 w-3.5 mr-1.5' />
+                  Connect Steam API in Settings →
+                </Link>
+              </Button>
+            </div>
+          )}
+        </section>
+
         {downloadAppIds.length > 0 && (
           <div className='mb-8'>
             <DownloadProgress
-              games={Object.fromEntries(discovered.map((g) => [g.appid, g.name]))}
+              games={downloadGameNames}
               onClear={() => setDownloadAppIds([])}
             />
           </div>
