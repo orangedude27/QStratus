@@ -120,17 +120,21 @@ int sidecar_heartbeat(struct sidecar_context *ctx) {
         games[i++] = "factorio";
     }
 
-    // Scan Steam games and register them in the catalog (optional directory)
-    steam_path = getenv("STRATUSD_STEAM_PATH");
-    if (!steam_path) steam_path = "/data/steam/steamapps/common";
+    // Scan Steam appmanifests (/data/steam/steamapps/appmanifest_<appid>.acf)
+    // and advertise them as "steam-<appid>" (skipping Steamworks redist/runtimes).
+    steam_path = "/data/steam/steamapps";
     if ((steam_dir = opendir(steam_path)) != NULL) {
         errno = 0;
         while (i < MAX_GAMES - 1 && (ent = readdir(steam_dir)) != NULL) {
-            if (ent->d_name[0] != '.') {
-                snprintf(steam_game_ids[i], sizeof(steam_game_ids[i]), "steam-%d", i);
-                int appid = (strcmp(ent->d_name, "Factorio") == 0) ? 427520 : 0;
-                steam_register_game(steam_game_ids[i], ent->d_name,
-                                    GAME_SOURCE_STEAM, appid, ent->d_name);
+            int appid = 0;
+            if (sscanf(ent->d_name, "appmanifest_%d.acf", &appid) == 1 && appid > 0) {
+                if (appid == 228980 || appid == 1070560 || appid == 1391110 ||
+                    appid == 1628350 || appid == 1493710 || appid == 1887720) {
+                    continue;
+                }
+                snprintf(steam_game_ids[i], sizeof(steam_game_ids[i]), "steam-%d", appid);
+                steam_register_game(steam_game_ids[i], steam_game_ids[i],
+                                    GAME_SOURCE_STEAM, appid, "");
                 games[i] = steam_game_ids[i];
                 i++;
             }

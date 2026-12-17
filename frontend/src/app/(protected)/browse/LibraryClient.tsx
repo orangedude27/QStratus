@@ -47,7 +47,8 @@ export default function LibraryClient({ initialGames }: Readonly<Props>) {
   }, [nodes])
 
   const isInstalled = (game: GameType) =>
-    installedGameIds.has(game.GameID.toLowerCase())
+    installedGameIds.has(game.GameID.toLowerCase()) ||
+    Boolean(game.appid && installedGameIds.has(`steam-${game.appid}`))
 
   const onlineNodes = nodes ?? []
   const primaryNode = onlineNodes[0] ?? null

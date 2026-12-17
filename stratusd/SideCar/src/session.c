@@ -137,6 +137,29 @@ static int session_launch_game(char *game_id, int width, int height) {
     char *steam_path, *steam_prefix;
     game_entry_t *game_entry;
 
+    // Check if this is a Steam game ("steam-<appid>" or registered catalog entry)
+    if (strncmp(game_id, "steam-", 6) == 0 && atoi(game_id + 6) > 0 &&
+        access("/opt/stratusd/scripts/steam-launcher.sh", X_OK) == 0) {
+        const char *appid_arg = game_id + 6;
+        fprintf(stderr, "[Sidecar] Launching Steam AppID %s via steam-launcher.sh\n", appid_arg);
+        pid = fork();
+        if (pid < 0) {
+            perror("[Sidecar] fork");
+            return -1;
+        } else if (pid == 0) {
+            setpgid(getpid(), 0);
+            setenv("WAYLAND_DISPLAY", "stratus", 1);
+            if (snprintf(dimensions, MAX_DIMENSIONS_LEN, "%dx%d", width, height) > 0) {
+                setenv("STRATUS_DIMENSIONS", dimensions, 1);
+            }
+            execl("/opt/stratusd/scripts/steam-launcher.sh",
+                  "steam-launcher.sh", appid_arg, (char *)NULL);
+            perror("[Sidecar] execl steam-launcher.sh");
+            _exit(1);
+        }
+        return pid;
+    }
+
     // Check if this is a Steam game
     game_entry = steam_find_game_by_id(game_id);
     if (game_entry && game_entry->source == GAME_SOURCE_STEAM && game_entry->appid > 0) {

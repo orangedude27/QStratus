@@ -55,9 +55,10 @@ RUN chmod +x /tmp/install-proton.sh && \
 
 # Container runtime scripts: headless Sway + PipeWire entrypoint and
 # per-game launcher fallbacks (e.g. /opt/stratusd/scripts/factorio-launcher.sh)
-COPY scripts/entrypoint.sh scripts/factorio-launcher.sh /opt/stratusd/scripts/
+COPY scripts/entrypoint.sh scripts/factorio-launcher.sh scripts/steam-launcher.sh /opt/stratusd/scripts/
 RUN chmod +x /opt/stratusd/scripts/entrypoint.sh \
-    /opt/stratusd/scripts/factorio-launcher.sh
+    /opt/stratusd/scripts/factorio-launcher.sh \
+    /opt/stratusd/scripts/steam-launcher.sh
 
 # Initialize Wine prefix for non-Steam games
 RUN mkdir -p /root/.wine \

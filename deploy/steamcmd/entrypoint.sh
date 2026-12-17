@@ -11,7 +11,17 @@ echo "Install dir: ${STEAM_DIR}"
 GAME_COUNT=$(echo "$GAMES_JSON" | jq 'length')
 echo "Games to download: ${GAME_COUNT}"
 
-mkdir -p "$STEAM_APPS"
+mkdir -p "$STEAM_APPS/common"
+
+# Symlink SteamCMD's default steamapps directory to the shared volume so
+# Steam natively places every game in /data/steam/steamapps/common/<installdir>
+# without mixing files in /data/steam root (avoids +force_install_dir quirks).
+mkdir -p /root/.local/share/Steam
+if [ -d /root/.local/share/Steam/steamapps ] && [ ! -L /root/.local/share/Steam/steamapps ]; then
+    cp -rn /root/.local/share/Steam/steamapps/. "$STEAM_APPS/" 2>/dev/null || true
+    rm -rf /root/.local/share/Steam/steamapps
+fi
+ln -sfn "$STEAM_APPS" /root/.local/share/Steam/steamapps
 
 if [ "$GAME_COUNT" -eq 0 ]; then
     echo "No games specified. Exiting."
@@ -43,7 +53,6 @@ for i in $(seq 0 $((GAME_COUNT - 1))); do
     # Try native Linux build first (single steamcmd call so Steam Guard is only requested once)
     steamcmd \
         "${GUARD_ARGS[@]}" \
-        +force_install_dir "$STEAM_DIR" \
         "${LOGIN_ARGS[@]}" \
         +app_update "$APPID" validate \
         +quit 2>&1 | tee "$LOG_FILE"
@@ -59,7 +68,6 @@ for i in $(seq 0 $((GAME_COUNT - 1))); do
         rm -f "$LOG_FILE"
         steamcmd \
             +@sSteamCmdForcePlatformType windows \
-            +force_install_dir "$STEAM_DIR" \
             "${LOGIN_ARGS[@]}" \
             +app_update "$APPID" validate \
             +quit 2>&1 | tee "$LOG_FILE"

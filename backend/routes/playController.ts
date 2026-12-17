@@ -9,7 +9,7 @@ import {
   getTokenFromAuthorizationHeader,
   verifyAuthToken,
 } from "../lib/authToken.js"
-import { getUserById } from "../lib/localStore.js"
+import { getGameById, getUserById } from "../lib/localStore.js"
 
 import "dotenv/config"
 
@@ -55,8 +55,15 @@ export const ControllerCreateSession = async (req: Request, res: Response) => {
     return res.status(403).json({ error: "Sorry, access is temporarily restricted" })
   }
 
+  // Resolve Steam catalog entries (UUID) to "steam-<appid>" for stratusd
+  let launchGameId = game_id
+  const catalogGame = await getGameById(game_id)
+  if (catalogGame?.source === "steam" && catalogGame.appid) {
+    launchGameId = `steam-${catalogGame.appid}`
+  }
+
   const result = await startGameSession(
-    game_id,
+    launchGameId,
     user_id,
     user.Username,
     width,
