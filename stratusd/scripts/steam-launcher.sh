@@ -63,7 +63,7 @@ if [ "${STRATUSD_NO_STEAM:-0}" != "1" ] && command -v steam >/dev/null 2>&1 && i
         __GLX_VENDOR_LIBRARY_NAME=nvidia \
         __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json \
         LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" \
-        dbus-run-session -- steam -applaunch "$APPID"
+        dbus-run-session -- steam -cef-disable-gpu -cef-disable-gpu-compositing -applaunch "$APPID"
     exit $?
 fi
 
