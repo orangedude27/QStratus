@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 
+#include <string.h>
 #include "EGLUtils.h"
 
 // Add function declarations for EGL extensions
@@ -38,19 +39,58 @@ struct egl_capture_context *egl_capture_init(void) {
     if (ctx == NULL)
         return NULL;
 
-    // Get EGL display
-    ctx->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (ctx->display == EGL_NO_DISPLAY) {
-        fprintf(stderr, "Failed to get EGL display\n");
-        free(ctx);
-        return NULL;
+    // Prefer a hardware EGL device (e.g. NVIDIA) via EGL_PLATFORM_DEVICE_EXT
+    // so DMA-BUFs rendered on the GPU can be imported instead of landing on
+    // Mesa's software EGL_DEFAULT_DISPLAY.
+    ctx->display = EGL_NO_DISPLAY;
+    PFNEGLQUERYDEVICESEXTPROC queryDevices =
+        (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
+    PFNEGLQUERYDEVICESTRINGEXTPROC queryDeviceString =
+        (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+    PFNEGLGETPLATFORMDISPLAYEXTPROC getPlatformDisplay =
+        (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+
+    if (queryDevices && getPlatformDisplay) {
+        EGLDeviceEXT devices[16];
+        EGLint num_devices = 0;
+        if (queryDevices(16, devices, &num_devices) && num_devices > 0) {
+            // Pass 1: prefer NVIDIA hardware device; Pass 2: any non-software DRM device
+            for (int pass = 0; pass < 2 && ctx->display == EGL_NO_DISPLAY; pass++) {
+                for (EGLint i = 0; i < num_devices; i++) {
+                    const char *exts = queryDeviceString
+                        ? queryDeviceString(devices[i], EGL_EXTENSIONS) : "";
+                    if (exts && strstr(exts, "EGL_EXT_device_software"))
+                        continue;
+                    if (pass == 0 && (!exts || !strstr(exts, "EGL_NV_device_cuda")))
+                        continue;
+                    EGLDisplay dpy = getPlatformDisplay(
+                        EGL_PLATFORM_DEVICE_EXT, devices[i], NULL);
+                    if (dpy != EGL_NO_DISPLAY && eglInitialize(dpy, NULL, NULL)) {
+                        ctx->display = dpy;
+                        break;
+                    }
+                }
+            }
+        }
     }
 
-    if (!eglInitialize(ctx->display, NULL, NULL)) {
-        fprintf(stderr, "Failed to initialize EGL\n");
-        free(ctx);
-        return NULL;
+    if (ctx->display == EGL_NO_DISPLAY) {
+        ctx->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (ctx->display == EGL_NO_DISPLAY) {
+            fprintf(stderr, "Failed to get EGL display\n");
+            free(ctx);
+            return NULL;
+        }
+        if (!eglInitialize(ctx->display, NULL, NULL)) {
+            fprintf(stderr, "Failed to initialize EGL\n");
+            free(ctx);
+            return NULL;
+        }
     }
+
+    fprintf(stderr, "[Encode] EGL initialized: %s (%s)\n",
+            eglQueryString(ctx->display, EGL_VENDOR) ?: "unknown",
+            eglQueryString(ctx->display, EGL_VERSION) ?: "unknown");
 
     // Choose config
     EGLint config_attribs[] = {

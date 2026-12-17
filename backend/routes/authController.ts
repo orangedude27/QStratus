@@ -6,9 +6,15 @@ import type { Request, Response } from "express"
 
 import {
   createUser,
+  deleteUser,
+  getAllUsers,
+  getEffectiveRole,
   getUserById,
   getUserByUsername,
   hasUsers,
+  updateUser,
+  type UserPreferences,
+  type UserRole,
   type UserRecord,
 } from "../lib/localStore.js"
 
@@ -32,12 +38,98 @@ const getEnv = (key: string): string => {
   return value
 }
 
-const toPublicUser = (user: UserRecord) => {
+export const DEFAULT_PREFERENCES: Required<UserPreferences> = {
+  fps: 60,
+  bitrateMbps: 12,
+  pointerLockDefault: false,
+  muteAudio: false,
+  showHud: true,
+}
+
+const toPublicUser = async (user: UserRecord) => {
+  const role = await getEffectiveRole(user)
   return {
     UserID: user.UserID,
     Username: user.Username,
     Email: user.Email,
+    AuthProvider: user.AuthProvider,
+    Role: role,
+    Preferences: {
+      ...DEFAULT_PREFERENCES,
+      ...(user.Preferences || {}),
+    },
   }
+}
+
+type AuthedRequest = Request & {
+  user?: Token
+  storeUser?: UserRecord
+}
+
+const getAuthedUser = (req: AuthedRequest): UserRecord | undefined =>
+  req.storeUser
+
+const validateUsername = (
+  username: unknown,
+): { valid: boolean; error?: string; value?: string } => {
+  if (typeof username !== "string") {
+    return { valid: false, error: "Username must be a string" }
+  }
+  const trimmed = username.trim()
+  if (trimmed.length < 2 || trimmed.length > 32) {
+    return {
+      valid: false,
+      error: "Username must be between 2 and 32 characters",
+    }
+  }
+  return { valid: true, value: trimmed }
+}
+
+const validatePreferencesInput = (
+  input: unknown,
+): { valid: boolean; error?: string; value?: UserPreferences } => {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return { valid: false, error: "Preferences must be an object" }
+  }
+
+  const prefs = input as Record<string, unknown>
+  const value: UserPreferences = {}
+
+  if (prefs.fps !== undefined) {
+    if (typeof prefs.fps !== "number" || prefs.fps < 15 || prefs.fps > 120) {
+      return { valid: false, error: "fps must be a number between 15 and 120" }
+    }
+    value.fps = prefs.fps
+  }
+
+  if (prefs.bitrateMbps !== undefined) {
+    if (
+      typeof prefs.bitrateMbps !== "number" ||
+      prefs.bitrateMbps < 1 ||
+      prefs.bitrateMbps > 50
+    ) {
+      return {
+        valid: false,
+        error: "bitrateMbps must be a number between 1 and 50",
+      }
+    }
+    value.bitrateMbps = prefs.bitrateMbps
+  }
+
+  for (const boolField of [
+    "pointerLockDefault",
+    "muteAudio",
+    "showHud",
+  ] as const) {
+    if (prefs[boolField] !== undefined) {
+      if (typeof prefs[boolField] !== "boolean") {
+        return { valid: false, error: `${boolField} must be a boolean` }
+      }
+      value[boolField] = prefs[boolField] as boolean
+    }
+  }
+
+  return { valid: true, value }
 }
 
 const createAuthToken = (tokenPayload: Token): string => {
@@ -121,7 +213,7 @@ export const ControllerGoogleAuth = async (
 
     return res.status(200).json({
       token: authToken,
-      user: toPublicUser(existingUser),
+      user: await toPublicUser(existingUser),
     })
   } catch (error) {
     console.error(error)
@@ -163,7 +255,7 @@ export const ControllerRegisterLocal = async (
 
     return res.status(201).json({
       token,
-      user: toPublicUser(createdUser),
+      user: await toPublicUser(createdUser),
     })
   } catch (error: any) {
     return res.status(400).json({ error: error.message })
@@ -203,7 +295,7 @@ export const ControllerLoginLocal = async (
 
     return res.status(200).json({
       token,
-      user: toPublicUser(user),
+      user: await toPublicUser(user),
     })
   } catch (error: any) {
     return res.status(400).json({ error: error.message })
@@ -231,7 +323,7 @@ export const ControllerCreateUser = async (
       authProvider: "google",
     })
 
-    return res.status(201).json({ user: toPublicUser(createdUser) })
+    return res.status(201).json({ user: await toPublicUser(createdUser) })
   } catch (error: any) {
     return res.status(400).json({ error: error.message })
   }
@@ -250,7 +342,7 @@ export const ControllerGetUserByToken = async (
       return res.status(404).json({ error: "User not found" })
     }
 
-    return res.status(200).json({ user: toPublicUser(user) })
+    return res.status(200).json({ user: await toPublicUser(user) })
   } catch (error: any) {
     return res.status(401).json({ error: error.message })
   }
@@ -322,8 +414,277 @@ export const ControllerBootstrap = async (
     return res.status(201).json({
       message: "Admin account created",
       token,
-      user: toPublicUser(createdUser),
+      user: await toPublicUser(createdUser),
     })
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message })
+  }
+}
+
+export const ControllerGetMe = async (
+  req: Request,
+  res: Response,
+): Promise<any> => {
+  try {
+    const token = getTokenFromAuthorizationHeader(req)
+    const decodedToken = verifyAuthToken(token)
+    const user = await getUserById(decodedToken.userId)
+
+    if (!user) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    return res.status(200).json({ user: await toPublicUser(user) })
+  } catch (error: any) {
+    return res.status(401).json({ error: error.message })
+  }
+}
+
+export const ControllerPatchMe = async (
+  req: Request,
+  res: Response,
+): Promise<any> => {
+  try {
+    const token = getTokenFromAuthorizationHeader(req)
+    const decodedToken = verifyAuthToken(token)
+    const user = await getUserById(decodedToken.userId)
+
+    if (!user) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    const { username, email, preferences, currentPassword, newPassword } =
+      req.body as {
+        username?: string
+        email?: string
+        preferences?: Partial<UserPreferences>
+        currentPassword?: string
+        newPassword?: string
+      }
+
+    const updates: Partial<
+      Pick<UserRecord, "Username" | "Email" | "PasswordHash" | "Preferences">
+    > = {}
+
+    if (username !== undefined) {
+      const check = validateUsername(username)
+      if (!check.valid) {
+        return res.status(400).json({ error: check.error })
+      }
+      const existing = await getUserByUsername(check.value!)
+      if (existing && existing.UserID !== user.UserID) {
+        return res.status(409).json({ error: "Username already taken" })
+      }
+      updates.Username = check.value
+    }
+
+    if (email !== undefined) {
+      if (typeof email !== "string") {
+        return res.status(400).json({ error: "Email must be a string" })
+      }
+      updates.Email = email.trim()
+    }
+
+    if (newPassword !== undefined) {
+      if (typeof newPassword !== "string" || newPassword.length < 8) {
+        return res
+          .status(400)
+          .json({ error: "New password must be at least 8 characters" })
+      }
+
+      if (user.AuthProvider === "local" && user.PasswordHash) {
+        if (!currentPassword) {
+          return res
+            .status(400)
+            .json({ error: "Current password is required" })
+        }
+        const isValid = await verifyPassword(currentPassword, user.PasswordHash)
+        if (!isValid) {
+          return res
+            .status(401)
+            .json({ error: "Current password is incorrect" })
+        }
+      }
+
+      updates.PasswordHash = await hashPassword(newPassword)
+    }
+
+    if (preferences !== undefined) {
+      const check = validatePreferencesInput(preferences)
+      if (!check.valid) {
+        return res.status(400).json({ error: check.error })
+      }
+      updates.Preferences = { ...(user.Preferences || {}), ...check.value }
+    }
+
+    const updated = await updateUser(user.UserID, updates)
+    if (!updated) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    return res.status(200).json({ user: await toPublicUser(updated) })
+  } catch (error: any) {
+    return res.status(401).json({ error: error.message })
+  }
+}
+
+export const ControllerListUsers = async (
+  req: Request,
+  res: Response,
+): Promise<any> => {
+  try {
+    const users = await getAllUsers()
+    return res
+      .status(200)
+      .json({ users: await Promise.all(users.map(toPublicUser)) })
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message })
+  }
+}
+
+export const ControllerAdminUpdateUser = async (
+  req: Request,
+  res: Response,
+): Promise<any> => {
+  try {
+    const authedReq = req as AuthedRequest
+    const caller = getAuthedUser(authedReq)
+    if (!caller) {
+      return res.status(401).json({ error: "Authentication required" })
+    }
+
+    const { id } = req.params as { id: string }
+    const target = await getUserById(id)
+    if (!target) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    const { role, newPassword } = req.body as {
+      role?: UserRole
+      newPassword?: string
+    }
+
+    const updates: Partial<Pick<UserRecord, "Role" | "PasswordHash">> = {}
+
+    if (role !== undefined) {
+      if (role !== "admin" && role !== "user") {
+        return res
+          .status(400)
+          .json({ error: "Role must be 'admin' or 'user'" })
+      }
+
+      if (role === "user" && target.UserID === caller.UserID) {
+        const users = await getAllUsers()
+        const roles = await Promise.all(users.map(getEffectiveRole))
+        const adminCount = roles.filter((r) => r === "admin").length
+        if (adminCount <= 1) {
+          return res
+            .status(400)
+            .json({ error: "Cannot demote the only admin" })
+        }
+      }
+
+      updates.Role = role
+    }
+
+    if (newPassword !== undefined) {
+      if (typeof newPassword !== "string" || newPassword.length < 8) {
+        return res
+          .status(400)
+          .json({ error: "New password must be at least 8 characters" })
+      }
+      updates.PasswordHash = await hashPassword(newPassword)
+    }
+
+    const updated = await updateUser(target.UserID, updates)
+    if (!updated) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    return res.status(200).json({ user: await toPublicUser(updated) })
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message })
+  }
+}
+
+export const ControllerAdminDeleteUser = async (
+  req: Request,
+  res: Response,
+): Promise<any> => {
+  try {
+    const authedReq = req as AuthedRequest
+    const caller = getAuthedUser(authedReq)
+    if (!caller) {
+      return res.status(401).json({ error: "Authentication required" })
+    }
+
+    const { id } = req.params as { id: string }
+
+    if (id === caller.UserID) {
+      return res
+        .status(400)
+        .json({ error: "Cannot delete your own account" })
+    }
+
+    const deleted = await deleteUser(id)
+    if (!deleted) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    return res.status(200).json({ deleted: true, userId: id })
+  } catch (error: any) {
+    return res.status(500).json({ error: error.message })
+  }
+}
+
+export const ControllerAdminCreateUser = async (
+  req: Request,
+  res: Response,
+): Promise<any> => {
+  try {
+    const { username, password, email, role } = req.body as {
+      username?: string
+      password?: string
+      email?: string
+      role?: UserRole
+    }
+
+    if (!username) {
+      return res
+        .status(400)
+        .json({ error: "Username and password are required" })
+    }
+
+    const check = validateUsername(username)
+    if (!check.valid) {
+      return res.status(400).json({ error: check.error })
+    }
+
+    if (role !== undefined && role !== "admin" && role !== "user") {
+      return res
+        .status(400)
+        .json({ error: "Role must be 'admin' or 'user'" })
+    }
+
+    let passwordHash: string | undefined
+    if (password !== undefined) {
+      if (typeof password !== "string" || password.length < 8) {
+        return res
+          .status(400)
+          .json({ error: "Password must be at least 8 characters" })
+      }
+      passwordHash = await hashPassword(password)
+    }
+
+    const createdUser = await createUser({
+      username: check.value!,
+      email: email || "",
+      authProvider: passwordHash ? "local" : "google",
+      passwordHash,
+      role,
+    })
+
+    return res.status(201).json({ user: await toPublicUser(createdUser) })
   } catch (error: any) {
     return res.status(400).json({ error: error.message })
   }

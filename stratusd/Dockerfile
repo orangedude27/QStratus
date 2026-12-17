@@ -1,4 +1,4 @@
-FROM archlinux:base
+FROM archlinux:base@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
 
 ENV LANG=C.UTF-8
 
@@ -16,6 +16,14 @@ RUN pacman -Syu --noconfirm --needed \
     lm_sensors \
     opus \
     pipewire \
+    pipewire-alsa \
+    pipewire-pulse \
+    wireplumber \
+    dbus \
+    sway \
+    xorg-xwayland \
+    libinput \
+    sdl2 \
     pkgconf \
     ffmpeg \
     wine \
@@ -45,6 +53,12 @@ COPY scripts/install-proton.sh /tmp/install-proton.sh
 RUN chmod +x /tmp/install-proton.sh && \
     PROTON_VERSION=${PROTON_VERSION} bash /tmp/install-proton.sh
 
+# Container runtime scripts: headless Sway + PipeWire entrypoint and
+# per-game launcher fallbacks (e.g. /opt/stratusd/scripts/factorio-launcher.sh)
+COPY scripts/entrypoint.sh scripts/factorio-launcher.sh /opt/stratusd/scripts/
+RUN chmod +x /opt/stratusd/scripts/entrypoint.sh \
+    /opt/stratusd/scripts/factorio-launcher.sh
+
 # Initialize Wine prefix for non-Steam games
 RUN mkdir -p /root/.wine \
     && WINEPREFIX=/root/.wine wineboot --init 2>/dev/null || true
@@ -55,4 +69,4 @@ ENV STRATUSD_STEAM_PATH=/data/steam/steamapps/common
 ENV STRATUSD_STEAM_PREFIX=/data/steam/userdata
 ENV PROTON_VERSION=${PROTON_VERSION}
 
-CMD ["/opt/stratusd/build/stratusd"]
+CMD ["/opt/stratusd/scripts/entrypoint.sh"]

@@ -62,7 +62,9 @@ describe("GET /play/sessions", () => {
   })
 
   it("should return empty array when no sessions exist", async () => {
-    const res = await request(app).get("/play/sessions")
+    const res = await request(app)
+      .get("/play/sessions")
+      .set("Authorization", `Bearer ${makeValidToken()}`)
     expect(res.status).toBe(200)
     expect(Array.isArray(res.body)).toBe(true)
     expect(res.body).toEqual([])
@@ -94,7 +96,9 @@ describe("GET /play/sessions", () => {
       return map
     })
 
-    const res = await request(app).get("/play/sessions")
+    const res = await request(app)
+      .get("/play/sessions")
+      .set("Authorization", `Bearer ${makeValidToken()}`)
     expect(res.status).toBe(200)
     expect(Array.isArray(res.body)).toBe(true)
     expect(res.body.length).toBe(2)
@@ -361,7 +365,9 @@ describe("GET /play/nodes", () => {
   })
 
   it("should return empty array when no nodes exist", async () => {
-    const res = await request(app).get("/play/nodes")
+    const res = await request(app)
+      .get("/play/nodes")
+      .set("Authorization", `Bearer ${makeValidToken()}`)
     expect(res.status).toBe(200)
     expect(Array.isArray(res.body)).toBe(true)
     expect(res.body).toEqual([])
@@ -396,7 +402,9 @@ describe("GET /play/nodes", () => {
       return map
     })
 
-    const res = await request(app).get("/play/nodes")
+    const res = await request(app)
+      .get("/play/nodes")
+      .set("Authorization", `Bearer ${makeValidToken()}`)
     expect(res.status).toBe(200)
     expect(Array.isArray(res.body)).toBe(true)
     expect(res.body.length).toBe(2)
@@ -431,7 +439,9 @@ describe("GET /play/nodes", () => {
       return map
     })
 
-    const res = await request(app).get("/play/nodes")
+    const res = await request(app)
+      .get("/play/nodes")
+      .set("Authorization", `Bearer ${makeValidToken()}`)
     expect(res.status).toBe(200)
     expect(res.body.length).toBe(1)
     expect(res.body[0].name).toBe("node-1-new")
@@ -466,7 +476,9 @@ describe("GET /play/nodes", () => {
       return map
     })
 
-    const res = await request(app).get("/play/nodes")
+    const res = await request(app)
+      .get("/play/nodes")
+      .set("Authorization", `Bearer ${makeValidToken()}`)
     expect(res.status).toBe(200)
     expect(res.body.length).toBe(1)
     expect(res.body[0].name).toBe("new-node")
@@ -490,7 +502,9 @@ describe("GET /play/nodes", () => {
       return map
     })
 
-    const res = await request(app).get("/play/nodes")
+    const res = await request(app)
+      .get("/play/nodes")
+      .set("Authorization", `Bearer ${makeValidToken()}`)
     expect(res.status).toBe(200)
     expect(res.body[0].payload.hostname).toBe("test-host")
     expect(res.body[0].payload.ip).toBe("10.0.0.1")
@@ -517,7 +531,9 @@ describe("GET /play/nodes", () => {
       return map
     })
 
-    const res = await request(app).get("/play/nodes")
+    const res = await request(app)
+      .get("/play/nodes")
+      .set("Authorization", `Bearer ${makeValidToken()}`)
     expect(res.status).toBe(200)
     expect(res.body[0].name).toBe("my-node")
     expect(res.body[0].last_heartbeat).toBe(now)

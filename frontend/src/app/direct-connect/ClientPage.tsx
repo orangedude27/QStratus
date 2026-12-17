@@ -16,6 +16,7 @@ import { useVideoStream } from "@/lib/transport/hooks/videoStream"
 import { useAudioStream } from "@/lib/transport/hooks/audioStream"
 import { useControlStream } from "@/lib/transport/hooks/controlStream"
 import { useInputStream } from "@/lib/transport/hooks/inputStream"
+import { useKbmInput } from "@/lib/transport/hooks/kbmInput"
 
 import Loading from "./Loading"
 import InputButtons from "./InputButtons"
@@ -77,7 +78,39 @@ function MVPPage({
     setFps,
   )
   const { handleAudioStreams } = useAudioStream(setAverageAudioRenderTimeMs)
-  const { handleInputStream, setManualButton } = useInputStream()
+  const { handleInputStream, setManualButton, sendInputPacket } = useInputStream()
+  const [pointerLockEnabled, setPointerLockEnabled] = useState(false)
+
+  useKbmInput({
+    sendPacket: sendInputPacket,
+    targetRef: canvasRef,
+    enabled: status === "STREAMING",
+    pointerLock: pointerLockEnabled,
+  })
+
+  useEffect(() => {
+    const handlePointerLockChange = () => {
+      setPointerLockEnabled(document.pointerLockElement === canvasRef.current)
+    }
+
+    document.addEventListener("pointerlockchange", handlePointerLockChange)
+    return () => {
+      document.removeEventListener("pointerlockchange", handlePointerLockChange)
+    }
+  }, [])
+
+  const togglePointerLock = () => {
+    const canvas = canvasRef.current
+    if (!canvas) {
+      return
+    }
+
+    if (document.pointerLockElement === canvas) {
+      document.exitPointerLock()
+    } else {
+      void canvas.requestPointerLock()
+    }
+  }
 
   useEffect(() => {
     if (hasStartedRef.current) {
@@ -133,6 +166,15 @@ function MVPPage({
       </div>
 
       <InputButtons onButtonChange={setManualButton} />
+
+      <button
+        type='button'
+        onClick={togglePointerLock}
+        className='fixed bottom-3 left-3 z-20 rounded bg-black/45 px-3 py-1.5 font-mono text-xs text-white/80 hover:bg-black/70'
+        title='Toggle pointer lock (relative mouse mode). Cursor/absolute mode is recommended for games like Factorio.'
+      >
+        {pointerLockEnabled ? "Pointer Lock: On" : "Pointer Lock: Off"}
+      </button>
 
       {shouldShowLoading && <Loading />}
     </>

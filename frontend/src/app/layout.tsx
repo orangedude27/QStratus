@@ -18,17 +18,19 @@ const inclusiveSans = Inclusive_Sans({
   subsets: ["latin"],
 })
 
-const DESCRIPTION =
-  "Stratus is a low-latency game streaming service that enables users to play games directly from their web browser."
+const DESCRIPTION = "Self-hosted game streaming launcher"
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.playstratus.io"),
-  title: "Stratus",
+  title: {
+    default: "QStratus",
+    template: "%s · QStratus",
+  },
   description: DESCRIPTION,
   openGraph: {
     type: "website",
     url: "/",
-    title: "Stratus",
+    title: "QStratus",
     description: DESCRIPTION,
     images: "/opengraph.png",
   },

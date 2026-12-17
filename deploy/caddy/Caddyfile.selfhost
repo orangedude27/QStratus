@@ -1,0 +1,16 @@
+{
+    auto_https disable_redirects
+    default_sni 192.168.1.20
+}
+
+https://192.168.1.20:443, https://localhost:443 {
+    tls internal
+
+    handle_path /api/* {
+        reverse_proxy backend:4000
+    }
+
+    handle {
+        reverse_proxy frontend:3000
+    }
+}

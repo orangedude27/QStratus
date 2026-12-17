@@ -50,20 +50,30 @@ encoder_context* encoder_startup(struct session_args *args) {
         return NULL;
     }
 
-    // Configure encoder
-    state->codec_ctx->bit_rate = 2000000;  // 2 Mbps
+    // Configure encoder (default 60 fps / 12 Mbps, overridable via env)
+    int target_fps = 60;
+    const char *fps_env = getenv("STRATUSD_FPS");
+    if (fps_env && atoi(fps_env) > 0)
+        target_fps = atoi(fps_env);
+
+    int64_t target_bitrate = 12000000;
+    const char *br_env = getenv("STRATUSD_BITRATE");
+    if (br_env && atoll(br_env) > 0)
+        target_bitrate = atoll(br_env);
+
+    state->codec_ctx->bit_rate = target_bitrate;
     state->codec_ctx->width = state->width;
     state->codec_ctx->height = state->height;
-    state->codec_ctx->time_base = (AVRational){1, 30}; // 30 fps
-    state->codec_ctx->framerate = (AVRational){30, 1};
-    state->codec_ctx->gop_size = 30;
+    state->codec_ctx->time_base = (AVRational){1, target_fps};
+    state->codec_ctx->framerate = (AVRational){target_fps, 1};
+    state->codec_ctx->gop_size = target_fps;
     state->codec_ctx->max_b_frames = 0;
     state->codec_ctx->pix_fmt = AV_PIX_FMT_YUV420P;
 
     // H.264 specific options
     av_opt_set(state->codec_ctx->priv_data, "preset", "ultrafast", 0);
     av_opt_set(state->codec_ctx->priv_data, "tune", "zerolatency", 0);
-    av_opt_set(state->codec_ctx->priv_data, "crf", "23", 0);
+    av_opt_set(state->codec_ctx->priv_data, "crf", "20", 0);
     av_opt_set(state->codec_ctx->priv_data, "threads", "auto", 0);
 
 

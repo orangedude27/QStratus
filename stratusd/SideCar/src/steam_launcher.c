@@ -1,8 +1,19 @@
 /*
  * Steam game launcher module
  *
- * Handles launching Steam games via the Steam client (headless mode)
- * and manages the game catalog for Steam vs non-Steam games.
+ * Handles launching Steam games and manages the game catalog for Steam vs
+ * non-Steam games.
+ *
+ * If a native Linux binary is available for the game (e.g. the Factorio
+ * standalone/Steam Linux build), it is executed directly with the Wayland SDL
+ * video driver so the Steam GUI client is not required. Otherwise the game is
+ * launched through the Steam client (headless mode) with Proton environment
+ * variables set up (STEAM_COMPAT_DATA_PATH).
+ *
+ * All launches are NON-BLOCKING: steam_launch_game() forks/execs the game
+ * process and immediately returns the child PID, so session_start() returns
+ * right away and session_poll() monitors the PID with waitpid() just like
+ * non-Steam games.
  */
 
 #define _GNU_SOURCE
@@ -66,30 +77,52 @@ int steam_is_running(void) {
     return kill(steam_client_pid, 0) == 0;
 }
 
-int steam_launch_game(int appid, const char *steam_path, const char *steam_prefix) {
-    char cmd[STEAM_CMD_MAX];
-    char appid_str[16];
-    char proton_path[512];
-    char proton_prefix[512];
-    int status;
+/*
+ * Look for a native Linux binary for the given Steam appid under the Steam
+ * library path
+ *
+ * Writes the absolute binary path to out (if found) and returns 1, else
+ * returns 0. Games without a known native Linux build always return 0 and
+ * fall back to launching via the Steam client with Proton.
+ */
+static int steam_find_native_binary(int appid, const char *steam_path, char *out, size_t out_len) {
+    const char *rel_path = NULL;
 
-    snprintf(appid_str, sizeof(appid_str), "%d", appid);
-
-    // Set up environment for Proton
-    if (steam_prefix) {
-        snprintf(proton_prefix, sizeof(proton_prefix), "%s/pfx", steam_prefix);
-        setenv("PROTON_PREFIX", proton_prefix, 1);
+    switch (appid) {
+    case 427520: // Factorio ships a native Linux x64 binary
+        rel_path = "Factorio/bin/x64/factorio";
+        break;
+    default:
+        return 0;
     }
-    setenv("PROTON_LOG", "1", 1);
 
-    // Build Steam launch command
-    // steam -no-browser -silent -applaunch <appid>
-    snprintf(cmd, sizeof(cmd),
-        "steam -no-browser -silent -applaunch %s", appid_str);
+    snprintf(out, out_len, "%s/%s", steam_path, rel_path);
+    if (access(out, X_OK) == 0)
+        return 1;
 
-    fprintf(stderr, "[SteamLauncher] Launching Steam game AppID %d: %s\n", appid, cmd);
+    return 0;
+}
 
-    int pid = fork();
+/*
+ * Launch a Steam game
+ *
+ * Forks/execs the game process (native Linux binary if available, otherwise
+ * the Steam client with Proton env vars) and returns the child PID without
+ * waiting for it to exit. Returns -1 on fork/exec setup failure.
+ */
+int steam_launch_game(int appid, const char *steam_path, const char *steam_prefix) {
+    char exe_path[512];
+    int pid;
+
+    if (steam_path == NULL)
+        steam_path = "/data/steam/steamapps/common";
+
+    int native = steam_find_native_binary(appid, steam_path, exe_path, sizeof(exe_path));
+
+    fprintf(stderr, "[SteamLauncher] Launching Steam game AppID %d %s\n", appid,
+            native ? exe_path : "via Steam client (Proton)");
+
+    pid = fork();
     if (pid < 0) {
         perror("[SteamLauncher] fork");
         return -1;
@@ -98,6 +131,12 @@ int steam_launch_game(int appid, const char *steam_path, const char *steam_prefi
     if (pid == 0) {
         // Child process
         setpgid(getpid(), 0);
+
+        // The game runs on the stratus Wayland compositor
+        if (setenv("WAYLAND_DISPLAY", "stratus", 1) < 0) {
+            perror("[SteamLauncher] setenv");
+            _exit(1);
+        }
 
         // Redirect output to null unless debugging
         if (getenv("STRATUSD_GAME_DEBUG") == NULL) {
@@ -109,31 +148,37 @@ int steam_launch_game(int appid, const char *steam_path, const char *steam_prefi
             }
         }
 
+        char appid_str[16];
+        snprintf(appid_str, sizeof(appid_str), "%d", appid);
+
+        if (native) {
+            // Native Linux build: exec directly, no Steam client needed
+            setenv("SDL_VIDEODRIVER", "wayland", 1);
+            execl(exe_path, exe_path, NULL);
+            perror("[SteamLauncher] exec native binary");
+            _exit(1);
+        }
+
+        // Proton launch via Steam client (headless)
+        if (steam_prefix) {
+            // STEAM_COMPAT_DATA_PATH is the compatdata dir that contains pfx/
+            setenv("STEAM_COMPAT_DATA_PATH", steam_prefix, 1);
+        }
+        setenv("STEAM_COMPAT_APP_ID", appid_str, 1);
+        setenv("PROTON_LOG", "1", 1);
+
         execlp("steam", "steam", "-no-browser", "-silent",
                "-applaunch", appid_str, NULL);
         perror("[SteamLauncher] execlp steam");
         _exit(1);
     }
 
-    // Parent process: wait for game to exit
+    // Parent process: do NOT block. Track the PID so steam_stop() can clean
+    // up, and let session_poll() wait on it with WNOHANG.
     steam_client_pid = pid;
     fprintf(stderr, "[SteamLauncher] Steam game PID: %d\n", pid);
 
-    if (waitpid(pid, &status, 0) < 0) {
-        perror("[SteamLauncher] waitpid");
-        steam_client_pid = 0;
-        return -1;
-    }
-
-    steam_client_pid = 0;
-
-    if (WIFEXITED(status)) {
-        int exit_code = WEXITSTATUS(status);
-        fprintf(stderr, "[SteamLauncher] Game exited with code %d\n", exit_code);
-        return exit_code;
-    }
-
-    return -1;
+    return pid;
 }
 
 void steam_stop(void) {

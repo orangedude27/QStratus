@@ -90,14 +90,53 @@ assert(src.includes("entry->installdir[0] = '\\0'"), "Sets empty string when ins
 // ===== Fork/Exec Pattern Tests =====
 section("Fork/Exec Pattern")
 
-assert(src.includes("int pid = fork()"), "Uses fork() for process creation")
+assert(src.includes("pid = fork()"), "Uses fork() for process creation")
 assert(src.includes("if (pid < 0)"), "Handles fork failure")
 assert(src.includes("if (pid == 0)"), "Has child process branch")
-assert(src.includes("execlp(\"steam\""), "Executes steam binary")
-assert(src.includes("-no-browser"), "Uses -no-browser flag")
-assert(src.includes("-silent"), "Uses -silent flag")
-assert(src.includes("-applaunch"), "Uses -applaunch flag")
-assert(src.includes("waitpid"), "Waits for child process")
+
+// ===== Non-Blocking Launch Tests =====
+section("Non-Blocking Launch")
+
+// Extract steam_launch_game() body and verify it does not block on waitpid
+const launch_start = src.indexOf("int steam_launch_game(")
+const launch_end = src.indexOf("void steam_stop(")
+const launch_fn = src.slice(launch_start, launch_end)
+
+assert(launch_start !== -1 && launch_end !== -1, "steam_launch_game body extracted")
+assert(!launch_fn.includes("waitpid"), "steam_launch_game does NOT waitpid (non-blocking)")
+assert(launch_fn.includes("return pid"), "steam_launch_game returns child PID")
+assert(launch_fn.includes("setpgid(getpid(), 0)"), "Child joins new process group")
+assert(launch_fn.includes("return -1"), "Returns -1 on fork failure")
+assert(!src.includes("WIFEXITED"), "No blocking exit-code handling in launcher")
+
+// ===== Wayland Environment Tests =====
+section("Wayland Environment")
+
+assert(launch_fn.includes("setenv(\"WAYLAND_DISPLAY\", \"stratus\", 1)"),
+       "Child process gets WAYLAND_DISPLAY=stratus")
+
+// ===== Native Linux Binary Tests =====
+section("Native Linux Binary Support")
+
+assert(src.includes("steam_find_native_binary"), "steam_find_native_binary implemented")
+assert(src.includes("427520"), "Factorio appid 427520 recognized")
+assert(src.includes("Factorio/bin/x64/factorio"), "Checks Factorio native binary path")
+assert(src.includes("access(out, X_OK)"), "Verifies native binary is executable")
+assert(launch_fn.includes("SDL_VIDEODRIVER"), "Sets SDL_VIDEODRIVER for native launch")
+assert(launch_fn.includes("\"wayland\""), "Uses Wayland SDL video driver")
+assert(launch_fn.includes("execl(exe_path"), "Execs native binary directly")
+
+// ===== Steam Client Fallback Tests =====
+section("Steam Client Fallback (Proton)")
+
+assert(launch_fn.includes("execlp(\"steam\""), "Falls back to steam binary")
+assert(launch_fn.includes("-no-browser"), "Uses -no-browser flag")
+assert(launch_fn.includes("-silent"), "Uses -silent flag")
+assert(launch_fn.includes("-applaunch"), "Uses -applaunch flag")
+assert(launch_fn.includes("STEAM_COMPAT_DATA_PATH"), "Sets STEAM_COMPAT_DATA_PATH env var")
+assert(!src.includes("PROTON_PREFIX"), "Does NOT use PROTON_PREFIX (wrong var name)")
+assert(launch_fn.includes("STEAM_COMPAT_APP_ID"), "Sets STEAM_COMPAT_APP_ID env var")
+assert(launch_fn.includes("PROTON_LOG"), "Sets PROTON_LOG env var")
 
 // ===== Process Management Tests =====
 section("Process Management")
@@ -107,21 +146,12 @@ assert(src.includes("steam_client_pid = 0"), "Resets PID on completion")
 assert(src.includes("kill(steam_client_pid, SIGTERM)"), "Sends SIGTERM in steam_stop")
 assert(src.includes("kill(steam_client_pid, SIGKILL)"), "Sends SIGKILL if SIGTERM fails")
 assert(src.includes("usleep(500000)"), "Waits before force kill")
-assert(src.includes("WNOHANG"), "Uses non-blocking waitpid check")
+assert(src.includes("WNOHANG"), "Uses non-blocking waitpid check in steam_stop")
 
 // ===== Environment Tests =====
 section("Environment Variables")
 
-assert(src.includes("PROTON_PREFIX"), "Sets PROTON_PREFIX env var")
-assert(src.includes("PROTON_LOG"), "Sets PROTON_LOG env var")
 assert(src.includes("STRATUSD_GAME_DEBUG"), "Checks STRATUSD_GAME_DEBUG")
-
-// ===== Exit Code Handling Tests =====
-section("Exit Code Handling")
-
-assert(src.includes("WIFEXITED"), "Checks if process exited normally")
-assert(src.includes("WEXITSTATUS"), "Extracts exit status code")
-assert(src.includes("return exit_code"), "Returns exit code to caller")
 
 // ===== Game Source Enum Tests =====
 section("Game Source Enum Values")

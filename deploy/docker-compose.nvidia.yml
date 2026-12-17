@@ -13,8 +13,8 @@
 
 services:
   stratusd:
-    # Remove privileged mode — NVIDIA runtime handles GPU access
-    privileged: false
+    # Keep privileged mode for Sway (cap_sys_nice), uinput, and DRM access
+    privileged: true
 
     # Use NVIDIA runtime for GPU access
     # This replaces privileged: true with scoped GPU access
@@ -34,4 +34,4 @@ services:
     # NVIDIA Container Toolkit also exposes /dev/nvidia* automatically
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+      - NVIDIA_DRIVER_CAPABILITIES=all

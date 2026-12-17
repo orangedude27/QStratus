@@ -85,12 +85,14 @@ end:
 int sidecar_heartbeat(struct sidecar_context *ctx) {
     int i = 0, ret;
     char hostname[HOST_NAME_MAX], *sessions[2], *game_dir, *games[MAX_GAMES];
-    char *steam_path, *steam_prefix;
-    DIR *dir;
+    char steam_game_ids[MAX_GAMES][37];
+    char *steam_path;
+    DIR *dir = NULL, *steam_dir = NULL;
     struct dirent *ent;
     struct sysinfo info;
     struct statfs fs;
     struct api_msg_heartbeat msg;
+    bool has_factorio = false;
 
     // Get list of installed non-Steam games
     if ((game_dir = getenv("STRATUSD_GAME_DIR")) == NULL)
@@ -100,37 +102,43 @@ int sidecar_heartbeat(struct sidecar_context *ctx) {
         goto err_opendir;
     }
     errno = 0;
-    while (i < MAX_GAMES && (ent = readdir(dir)) != NULL) {
-        if (ent->d_name[0] != '.')
+    while (i < MAX_GAMES - 1 && (ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] != '.') {
+            if (strcmp(ent->d_name, "factorio") == 0)
+                has_factorio = true;
             games[i++] = ent->d_name;
+        }
     }
     if (errno != 0) {
         perror("[Sidecar] readdir");
         goto err_post_opendir;
     }
 
-    // Scan Steam games and register them in the catalog
+    // Advertise built-in factorio launcher if available
+    if (!has_factorio && i < MAX_GAMES - 1 &&
+        access("/opt/stratusd/scripts/factorio-launcher.sh", X_OK) == 0) {
+        games[i++] = "factorio";
+    }
+
+    // Scan Steam games and register them in the catalog (optional directory)
     steam_path = getenv("STRATUSD_STEAM_PATH");
     if (!steam_path) steam_path = "/data/steam/steamapps/common";
-    if ((dir = opendir(steam_path)) != NULL) {
+    if ((steam_dir = opendir(steam_path)) != NULL) {
         errno = 0;
-        while (i < MAX_GAMES && (ent = readdir(dir)) != NULL) {
+        while (i < MAX_GAMES - 1 && (ent = readdir(steam_dir)) != NULL) {
             if (ent->d_name[0] != '.') {
-                // Register Steam game in catalog
-                char game_id[37] = {0};
-                // Generate a simple hash-based ID from installdir for consistency
-                // In production, this would come from the backend catalog
-                snprintf(game_id, sizeof(game_id), "steam-%d", i);
-                steam_register_game(game_id, ent->d_name, GAME_SOURCE_STEAM, 0, ent->d_name);
-                games[i++] = game_id;
+                snprintf(steam_game_ids[i], sizeof(steam_game_ids[i]), "steam-%d", i);
+                int appid = (strcmp(ent->d_name, "Factorio") == 0) ? 427520 : 0;
+                steam_register_game(steam_game_ids[i], ent->d_name,
+                                    GAME_SOURCE_STEAM, appid, ent->d_name);
+                games[i] = steam_game_ids[i];
+                i++;
             }
         }
-        closedir(dir);
-    }
-
-    if (errno != 0) {
-        perror("[Sidecar] readdir");
-        goto err_post_opendir;
+        if (errno != 0) {
+            perror("[Sidecar] readdir steam_path");
+        }
+        closedir(steam_dir);
     }
     games[i] = NULL;
 

@@ -5,11 +5,18 @@ services:
       dockerfile: Dockerfile
     env_file:
       - ./env/backend.env
+    environment:
+      # Steam catalog integration: image used for on-demand steamcmd
+      # downloads and the Docker volume shared with the streaming node.
+      - STEAMCMD_IMAGE=${STEAMCMD_IMAGE:-deploy-steamcmd}
+      - STEAM_DATA_VOLUME=${STEAM_DATA_VOLUME:-deploy_steam_data}
     ports:
       - "4000:4000"
     volumes:
       - backend_data:/app/storage
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Lets the backend's steamScanner.ts read Steam appmanifests.
+      - steam_data:/data/steam
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:4000/health"]
       interval: 30s
@@ -21,10 +28,18 @@ services:
     build:
       context: ../frontend
       dockerfile: Dockerfile
+      args:
+        # NEXT_PUBLIC_* values are baked into the Next.js bundle at build
+        # time, so pass them as build args (defaults suit local self-host).
+        NEXT_PUBLIC_BACKEND_PATH: ${NEXT_PUBLIC_BACKEND_PATH:-http://localhost:4000}
+        NEXT_PUBLIC_STRATUSD_PORT: ${NEXT_PUBLIC_STRATUSD_PORT:-4433}
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
     env_file:
       - ./env/frontend.env
+    environment:
+      - INTERNAL_BACKEND_PATH=http://backend:4000
     ports:
-      - "3000:3000"
+      - "${FRONTEND_BIND:-192.168.1.20:3000}:3000"
     depends_on:
       backend:
         condition: service_healthy
@@ -50,6 +65,7 @@ services:
       - /dev/uinput:/dev/uinput
     volumes:
       - ../games/build:/games:ro
+      - ./data/factorio-saves:/data/factorio
       - steam_data:/data/steam
       - /run/udev:/run/udev:ro
       - /tmp/.X11-unix:/tmp/.X11-unix
@@ -74,6 +90,21 @@ services:
     profiles:
       - steam
 
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTPS_BIND:-192.168.1.20:443}:443"
+    volumes:
+      - ./caddy/Caddyfile.selfhost:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+
 volumes:
   backend_data:
   steam_data:
+  caddy_data:

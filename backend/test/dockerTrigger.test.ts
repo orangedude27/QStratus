@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
+import http from "node:http"
 import {
   triggerDownload,
   getDownloadStatus,
 } from "../lib/dockerTrigger.js"
-import { writeFileSync } from "node:fs"
+import { writeFileSync, unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -15,60 +16,177 @@ function writeGamesFile(appids: number[]) {
 
 function removeGamesFile() {
   try {
-    require("fs").unlinkSync(GAMES_FILE)
+    unlinkSync(GAMES_FILE)
   } catch {
     // ignore
   }
 }
 
-function createMockResponse(options: {
-  ok?: boolean
-  status?: number
-  json?: () => any
-  text?: () => string
-}): Response {
-  return {
-    ok: options.ok ?? false,
-    status: options.status ?? 500,
-    json: options.json ?? (() => Promise.resolve({})),
-    text: options.text ?? (() => Promise.resolve("")),
-  } as Response
+type CapturedRequest = {
+  socketPath?: string
+  path?: string
+  method?: string
+  body?: string
+}
+
+type MockResponse = {
+  status: number
+  body?: unknown
+}
+
+type MockDockerOptions = {
+  responses: MockResponse[]
+  error?: Error
+}
+
+/**
+ * Mock http.request so the Docker Engine API calls can be asserted without a
+ * real Unix socket. Each captured request consumes the next queued response;
+ * if `error` is set the request fails with that error instead.
+ */
+function mockDockerRequest(options: MockDockerOptions) {
+  const captured: CapturedRequest[] = []
+  let callIndex = 0
+
+  const spy = vi
+    .spyOn(http, "request")
+    .mockImplementation(((reqOptions: any, callback?: any) => {
+      const request: any = {
+        errorHandler: null as ((error: Error) => void) | null,
+        on(event: string, handler: (arg: any) => void) {
+          if (event === "error") {
+            request.errorHandler = handler
+          }
+          return request
+        },
+        end(body?: string) {
+          captured.push({
+            socketPath: reqOptions.socketPath,
+            path: reqOptions.path,
+            method: reqOptions.method,
+            body,
+          })
+
+          if (options.error) {
+            request.errorHandler?.(options.error)
+            return request
+          }
+
+          const response = options.responses[Math.min(callIndex, options.responses.length - 1)]
+          callIndex += 1
+
+          const payload =
+            response?.body !== undefined ? JSON.stringify(response.body) : ""
+
+          const res = {
+            statusCode: response?.status ?? 200,
+            on(event: string, handler: (arg: any) => void) {
+              if (event === "data") {
+                handler(Buffer.from(payload, "utf-8"))
+              } else if (event === "end") {
+                handler()
+              }
+              return res
+            },
+          }
+
+          callback?.(res)
+          return request
+        },
+      }
+      return request
+    }) as any)
+
+  return { captured, spy }
 }
 
 describe("triggerDownload", () => {
-  const originalFetch = global.fetch
   const originalEnv = { ...process.env }
 
   beforeEach(() => {
-    vi.resetModules()
-    global.fetch = vi.fn()
-    process.env.DOCKER_SOCKET = "http://localhost"
+    process.env.DOCKER_SOCKET = "/var/run/docker.sock"
     removeGamesFile()
   })
 
   afterEach(() => {
-    global.fetch = originalFetch
-    Object.keys(originalEnv).forEach((key) => {
-      process.env[key] = originalEnv[key]
+    vi.restoreAllMocks()
+    Object.keys(process.env).forEach((key) => {
+      if (!(key in originalEnv)) {
+        delete process.env[key]
+      }
     })
-    process.env.STEAM_USER = undefined
-    process.env.STEAM_PASSWORD = undefined
+    Object.assign(process.env, originalEnv)
     removeGamesFile()
   })
 
   it("should return failure when appids is empty", async () => {
+    const { captured } = mockDockerRequest({ responses: [] })
+
     const result = await triggerDownload([])
     expect(result.success).toBe(false)
     expect(result.message).toBe("No AppIDs provided")
     expect(result.appids).toEqual([])
+    expect(captured).toHaveLength(0)
+  })
+
+  it("should send requests over the Docker Unix socket", async () => {
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    expect(captured.length).toBeGreaterThan(0)
+    for (const request of captured) {
+      expect(request.socketPath).toBe("/var/run/docker.sock")
+    }
+  })
+
+  it("should force-remove the container via DELETE with force=true", async () => {
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 404 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    expect(captured[0].method).toBe("DELETE")
+    expect(captured[0].path).toBe("/containers/qstratus_steamcmd?force=true")
+  })
+
+  it("should create the container with an explicit name", async () => {
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    expect(createRequest).toBeDefined()
+    expect(createRequest?.method).toBe("POST")
+    expect(createRequest?.path).toBe("/containers/create?name=qstratus_steamcmd")
   })
 
   it("should return failure when Docker API fails to create container", async () => {
-    const fetchMock = vi.mocked(global.fetch)
-    fetchMock
-      .mockResolvedValueOnce(createMockResponse({ ok: true, status: 204 })) // stop
-      .mockResolvedValueOnce(createMockResponse({ ok: true, status: 204 })) // remove
-      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 500, text: () => "Docker error" })) // create
+    mockDockerRequest({
+      responses: [
+        { status: 404 },
+        { status: 500, body: { message: "Docker error" } },
+      ],
+    })
 
     const result = await triggerDownload([730])
     expect(result.success).toBe(false)
@@ -77,17 +195,13 @@ describe("triggerDownload", () => {
   })
 
   it("should return failure when Docker API fails to start container", async () => {
-    const fetchMock = vi.mocked(global.fetch)
-    fetchMock
-      .mockResolvedValueOnce(createMockResponse({ ok: true, status: 204 })) // stop
-      .mockResolvedValueOnce(createMockResponse({ ok: true, status: 204 })) // remove
-      .mockResolvedValueOnce(
-        createMockResponse({
-          ok: true,
-          json: () => Promise.resolve({ Id: "abc123" }),
-        }),
-      ) // create
-      .mockResolvedValueOnce(createMockResponse({ ok: false, status: 500 })) // start
+    mockDockerRequest({
+      responses: [
+        { status: 404 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 500 },
+      ],
+    })
 
     const result = await triggerDownload([730, 440])
     expect(result.success).toBe(false)
@@ -96,17 +210,13 @@ describe("triggerDownload", () => {
   })
 
   it("should return success when container is created and started", async () => {
-    const fetchMock = vi.mocked(global.fetch)
-    fetchMock
-      .mockResolvedValueOnce(createMockResponse({ ok: true, status: 204 })) // stop
-      .mockResolvedValueOnce(createMockResponse({ ok: true, status: 204 })) // remove
-      .mockResolvedValueOnce(
-        createMockResponse({
-          ok: true,
-          json: () => Promise.resolve({ Id: "abc123" }),
-        }),
-      ) // create
-      .mockResolvedValueOnce(createMockResponse({ ok: true, status: 200 })) // start
+    mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
 
     const result = await triggerDownload([730])
     expect(result.success).toBe(true)
@@ -118,31 +228,20 @@ describe("triggerDownload", () => {
     process.env.STEAM_USER = "testuser"
     process.env.STEAM_PASSWORD = "testpass"
 
-    let createBody: any
-    const fetchMock = vi.mocked(global.fetch)
-    fetchMock.mockImplementation(async (url: any, options?: any) => {
-      const urlString = url.toString()
-      if (urlString.includes("/stop")) {
-        return createMockResponse({ ok: true, status: 204 })
-      }
-      if (urlString.includes("/remove")) {
-        return createMockResponse({ ok: true, status: 204 })
-      }
-      if (urlString.includes("/create")) {
-        createBody = JSON.parse(options.body)
-        return createMockResponse({
-          ok: true,
-          json: () => Promise.resolve({ Id: "abc123" }),
-        })
-      }
-      if (urlString.includes("/start")) {
-        return createMockResponse({ ok: true, status: 200 })
-      }
-      return createMockResponse({ ok: false })
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
     })
 
     await triggerDownload([730])
 
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
     expect(createBody.Env).toContain("STEAM_USER=testuser")
     expect(createBody.Env).toContain("STEAM_PASSWORD=testpass")
   })
@@ -151,80 +250,120 @@ describe("triggerDownload", () => {
     process.env.STEAM_USER = ""
     process.env.STEAM_PASSWORD = ""
 
-    let createBody: any
-    const fetchMock = vi.mocked(global.fetch)
-    fetchMock.mockImplementation(async (url: any, options?: any) => {
-      const urlString = url.toString()
-      if (urlString.includes("/stop")) {
-        return createMockResponse({ ok: true, status: 204 })
-      }
-      if (urlString.includes("/remove")) {
-        return createMockResponse({ ok: true, status: 204 })
-      }
-      if (urlString.includes("/create")) {
-        createBody = JSON.parse(options.body)
-        return createMockResponse({
-          ok: true,
-          json: () => Promise.resolve({ Id: "abc123" }),
-        })
-      }
-      if (urlString.includes("/start")) {
-        return createMockResponse({ ok: true, status: 200 })
-      }
-      return createMockResponse({ ok: false })
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
     })
 
     await triggerDownload([730])
 
-    const steamEnv = createBody.Env.filter((e: string) =>
-      e.startsWith("STEAM_"),
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
     )
+    const createBody = JSON.parse(createRequest!.body!)
+    const steamEnv = createBody.Env.filter((e: string) => e.startsWith("STEAM_"))
     expect(steamEnv).toEqual(["STEAM_USER=", "STEAM_PASSWORD="])
   })
 
   it("should include GAMES env variable with appids", async () => {
-    let createBody: any
-    const fetchMock = vi.mocked(global.fetch)
-    fetchMock.mockImplementation(async (url: any, options?: any) => {
-      const urlString = url.toString()
-      if (urlString.includes("/create")) {
-        createBody = JSON.parse(options.body)
-        return createMockResponse({
-          ok: true,
-          json: () => Promise.resolve({ Id: "abc123" }),
-        })
-      }
-      return createMockResponse({ ok: true, status: 200 })
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
     })
 
     await triggerDownload([730, 440, 570])
 
-    expect(createBody.Env).toContain('GAMES=[730,440,570]')
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.Env).toContain("GAMES=[730,440,570]")
   })
 
-  it("should set Binds with shared volume", async () => {
-    let createBody: any
-    const fetchMock = vi.mocked(global.fetch)
-    fetchMock.mockImplementation(async (url: any, options?: any) => {
-      const urlString = url.toString()
-      if (urlString.includes("/create")) {
-        createBody = JSON.parse(options.body)
-        return createMockResponse({
-          ok: true,
-          json: () => Promise.resolve({ Id: "abc123" }),
-        })
-      }
-      return createMockResponse({ ok: true, status: 200 })
+  it("should set Binds with the default shared volume", async () => {
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
     })
 
     await triggerDownload([730])
 
-    expect(createBody.HostConfig.Binds).toContain("qstratus_steam_data:/data/steam")
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.HostConfig.Binds).toContain("deploy_steam_data:/data/steam")
+  })
+
+  it("should use STEAM_DATA_VOLUME for Binds when set", async () => {
+    process.env.STEAM_DATA_VOLUME = "custom_steam_volume"
+
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.HostConfig.Binds).toContain("custom_steam_volume:/data/steam")
+  })
+
+  it("should use the default steamcmd image", async () => {
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.Image).toBe("deploy-steamcmd")
+  })
+
+  it("should use STEAMCMD_IMAGE when set", async () => {
+    process.env.STEAMCMD_IMAGE = "my-steamcmd:latest"
+
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 204 },
+        { status: 201, body: { Id: "abc123" } },
+        { status: 200 },
+      ],
+    })
+
+    await triggerDownload([730])
+
+    const createRequest = captured.find((request) =>
+      request.path?.startsWith("/containers/create"),
+    )
+    const createBody = JSON.parse(createRequest!.body!)
+    expect(createBody.Image).toBe("my-steamcmd:latest")
   })
 
   it("should handle network errors gracefully", async () => {
-    const fetchMock = vi.mocked(global.fetch)
-    fetchMock.mockRejectedValueOnce(new Error("ECONNREFUSED"))
+    mockDockerRequest({ responses: [], error: new Error("ECONNREFUSED") })
 
     const result = await triggerDownload([730])
     expect(result.success).toBe(false)
@@ -234,20 +373,20 @@ describe("triggerDownload", () => {
 })
 
 describe("getDownloadStatus", () => {
-  const originalFetch = global.fetch
   const originalEnv = { ...process.env }
 
   beforeEach(() => {
-    vi.resetModules()
-    global.fetch = vi.fn()
     removeGamesFile()
   })
 
   afterEach(() => {
-    global.fetch = originalFetch
-    Object.keys(originalEnv).forEach((key) => {
-      process.env[key] = originalEnv[key]
+    vi.restoreAllMocks()
+    Object.keys(process.env).forEach((key) => {
+      if (!(key in originalEnv)) {
+        delete process.env[key]
+      }
     })
+    Object.assign(process.env, originalEnv)
     removeGamesFile()
   })
 
@@ -260,11 +399,24 @@ describe("getDownloadStatus", () => {
     expect(status.progress).toBe(0)
   })
 
+  it("should inspect the container by name", async () => {
+    writeGamesFile([730])
+    const { captured } = mockDockerRequest({
+      responses: [
+        { status: 200, body: { State: { Status: "running" } } },
+      ],
+    })
+
+    await getDownloadStatus()
+
+    expect(captured).toHaveLength(1)
+    expect(captured[0].path).toBe("/containers/qstratus_steamcmd/json")
+    expect(captured[0].socketPath).toBe("/var/run/docker.sock")
+  })
+
   it("should return idle when container does not exist", async () => {
     writeGamesFile([730])
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      createMockResponse({ ok: false }),
-    )
+    mockDockerRequest({ responses: [{ status: 404 }] })
 
     const status = await getDownloadStatus()
     expect(status.downloading).toBe(false)
@@ -274,15 +426,11 @@ describe("getDownloadStatus", () => {
 
   it("should return running status when container is running", async () => {
     writeGamesFile([730, 440])
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      createMockResponse({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            State: { Status: "running" },
-          }),
-      }),
-    )
+    mockDockerRequest({
+      responses: [
+        { status: 200, body: { State: { Status: "running" } } },
+      ],
+    })
 
     const status = await getDownloadStatus()
     expect(status.downloading).toBe(true)
@@ -291,15 +439,11 @@ describe("getDownloadStatus", () => {
 
   it("should return completed status when container exited", async () => {
     writeGamesFile([730])
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      createMockResponse({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            State: { Status: "exited", Error: "" },
-          }),
-      }),
-    )
+    mockDockerRequest({
+      responses: [
+        { status: 200, body: { State: { Status: "exited", Error: "" } } },
+      ],
+    })
 
     const status = await getDownloadStatus()
     expect(status.downloading).toBe(false)
@@ -308,15 +452,11 @@ describe("getDownloadStatus", () => {
 
   it("should include error message when container has error", async () => {
     writeGamesFile([730])
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      createMockResponse({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            State: { Status: "dead", Error: "OOM killed" },
-          }),
-      }),
-    )
+    mockDockerRequest({
+      responses: [
+        { status: 200, body: { State: { Status: "dead", Error: "OOM killed" } } },
+      ],
+    })
 
     const status = await getDownloadStatus()
     expect(status.downloading).toBe(false)
@@ -325,15 +465,11 @@ describe("getDownloadStatus", () => {
 
   it("should return dead status when container is dead", async () => {
     writeGamesFile([730])
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      createMockResponse({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            State: { Status: "dead" },
-          }),
-      }),
-    )
+    mockDockerRequest({
+      responses: [
+        { status: 200, body: { State: { Status: "dead" } } },
+      ],
+    })
 
     const status = await getDownloadStatus()
     expect(status.downloading).toBe(false)
@@ -342,15 +478,11 @@ describe("getDownloadStatus", () => {
 
   it("should calculate progress based on completed games", async () => {
     writeGamesFile([730, 440, 570])
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      createMockResponse({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            State: { Status: "running" },
-          }),
-      }),
-    )
+    mockDockerRequest({
+      responses: [
+        { status: 200, body: { State: { Status: "running" } } },
+      ],
+    })
 
     const status = await getDownloadStatus()
     expect(status.downloading).toBe(true)

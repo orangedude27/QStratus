@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import request from "supertest"
 import express from "express"
-import { setupTestEnv, cleanupTestEnv } from "./setup.js"
+import { setupTestEnv, cleanupTestEnv, testAuthHeader } from "./setup.js"
 import gamesRoutes from "../routes/games.js"
 import { resetStore } from "../lib/localStore.js"
 import { mkdir, writeFile, rm } from "fs/promises"
@@ -126,7 +126,7 @@ describe("POST /games/scan", () => {
   })
 
   it("should return discovered games", async () => {
-    const res = await request(app).post("/games/scan")
+    const res = await request(app).post("/games/scan").set(testAuthHeader())
     expect(res.status).toBe(200)
     expect(res.body).toHaveProperty("discovered")
     expect(res.body).toHaveProperty("existing")
@@ -134,16 +134,21 @@ describe("POST /games/scan", () => {
     expect(res.body.discovered.length).toBe(2)
   })
 
+  it("should return 401 when scan is requested without auth", async () => {
+    const res = await request(app).post("/games/scan")
+    expect(res.status).toBe(401)
+  })
+
   it("should return empty discovered when games are already in catalog", async () => {
     // First scan to add games
-    await request(app).post("/games/scan")
+    await request(app).post("/games/scan").set(testAuthHeader())
 
     // Claim both games
-    await request(app).post("/games/discovered/730/claim")
-    await request(app).post("/games/discovered/440/claim")
+    await request(app).post("/games/discovered/730/claim").set(testAuthHeader())
+    await request(app).post("/games/discovered/440/claim").set(testAuthHeader())
 
     // Scan again
-    const res = await request(app).post("/games/scan")
+    const res = await request(app).post("/games/scan").set(testAuthHeader())
     expect(res.body.discovered.length).toBe(0)
     expect(res.body.existing.length).toBe(2)
   })
@@ -194,28 +199,41 @@ describe("POST /games/discovered/:appid/claim", () => {
   })
 
   it("should claim a discovered game", async () => {
-    const res = await request(app).post("/games/discovered/730/claim")
+    const res = await request(app)
+      .post("/games/discovered/730/claim")
+      .set(testAuthHeader())
     expect(res.status).toBe(201)
     expect(res.body.title).toBeDefined()
     expect(res.body.appid).toBe(730)
     expect(res.body.source).toBe("steam")
   })
 
-  it("should return existing game if already claimed", async () => {
-    await request(app).post("/games/discovered/730/claim")
+  it("should return 401 when claim is requested without auth", async () => {
     const res = await request(app).post("/games/discovered/730/claim")
+    expect(res.status).toBe(401)
+  })
+
+  it("should return existing game if already claimed", async () => {
+    await request(app).post("/games/discovered/730/claim").set(testAuthHeader())
+    const res = await request(app)
+      .post("/games/discovered/730/claim")
+      .set(testAuthHeader())
     expect(res.status).toBe(200)
     expect(res.body.message).toBe("Game already in catalog")
   })
 
   it("should return 400 for invalid appid", async () => {
-    const res = await request(app).post("/games/discovered/abc/claim")
+    const res = await request(app)
+      .post("/games/discovered/abc/claim")
+      .set(testAuthHeader())
     expect(res.status).toBe(400)
     expect(res.body.error).toBe("Invalid AppID")
   })
 
   it("should return 400 for non-numeric appid", async () => {
-    const res = await request(app).post("/games/discovered/abc/claim")
+    const res = await request(app)
+      .post("/games/discovered/abc/claim")
+      .set(testAuthHeader())
     expect(res.status).toBe(400)
     expect(res.body.error).toBe("Invalid AppID")
   })
@@ -238,6 +256,7 @@ describe("POST /games", () => {
   it("should create a manual game", async () => {
     const res = await request(app)
       .post("/games")
+      .set(testAuthHeader())
       .send({
         title: "My Game",
         developer: "Indie Dev",
@@ -249,14 +268,25 @@ describe("POST /games", () => {
     expect(res.body.source).toBe("manual")
   })
 
+  it("should return 401 when create is requested without auth", async () => {
+    const res = await request(app).post("/games").send({ title: "No Auth" })
+    expect(res.status).toBe(401)
+  })
+
   it("should return 400 without title", async () => {
-    const res = await request(app).post("/games").send({ developer: "Dev" })
+    const res = await request(app)
+      .post("/games")
+      .set(testAuthHeader())
+      .send({ developer: "Dev" })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe("Game title is required")
   })
 
   it("should set defaults for missing fields", async () => {
-    const res = await request(app).post("/games").send({ title: "Simple" })
+    const res = await request(app)
+      .post("/games")
+      .set(testAuthHeader())
+      .send({ title: "Simple" })
     expect(res.status).toBe(201)
     expect(res.body.developer).toBe("Unknown")
     expect(res.body.genres).toEqual([])
@@ -281,20 +311,30 @@ describe("DELETE /games/:id", () => {
   it("should delete a game", async () => {
     const createRes = await request(app)
       .post("/games")
+      .set(testAuthHeader())
       .send({ title: "Delete Me" })
-    const deleteRes = await request(app).delete(`/games/${createRes.body.GameID}`)
+    const deleteRes = await request(app)
+      .delete(`/games/${createRes.body.GameID}`)
+      .set(testAuthHeader())
     expect(deleteRes.status).toBe(200)
     expect(deleteRes.body.success).toBe(true)
   })
 
+  it("should return 401 when delete is requested without auth", async () => {
+    const res = await request(app).delete("/games/some-game")
+    expect(res.status).toBe(401)
+  })
+
   it("should return 404 for non-existent game", async () => {
-    const res = await request(app).delete("/games/non-existent")
+    const res = await request(app)
+      .delete("/games/non-existent")
+      .set(testAuthHeader())
     expect(res.status).toBe(404)
     expect(res.body.error).toBe("Game not found")
   })
 
   it("should return 404 for missing ID", async () => {
-    const res = await request(app).delete("/games/")
+    const res = await request(app).delete("/games/").set(testAuthHeader())
     expect(res.status).toBe(404)
   })
 })

@@ -64,14 +64,19 @@ function Client({ game }: Readonly<Props>) {
       return
     }
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && document.fullscreenElement) {
-        void exitFullscreen()
+    // Lock Escape in Chromium fullscreen (requires HTTPS) so taps go straight
+    // to the game; holding Escape exits fullscreen via the browser's built-in
+    // escape hatch.
+    const keyboard = (
+      navigator as Navigator & {
+        keyboard?: { lock?: (keys?: string[]) => Promise<void>; unlock?: () => void }
       }
-    }
+    ).keyboard
+    void keyboard?.lock?.(["Escape"]).catch(() => {})
 
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
+    return () => {
+      keyboard?.unlock?.()
+    }
   }, [isFullscreen])
 
   useEffect(() => {

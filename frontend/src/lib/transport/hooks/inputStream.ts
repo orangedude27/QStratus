@@ -209,6 +209,32 @@ export function useInputStream() {
     [],
   )
 
+  /**
+   * Write an arbitrary input packet (e.g. 34-byte keyboard/mouse packets)
+   * to the shared input stream. Writes are queued by the underlying
+   * WritableStream, so this is safe to call alongside the gamepad loop.
+   */
+  const sendInputPacket = useCallback(
+    async (packet: Uint8Array) => {
+      const writer = writerRef.current
+      if (!writer) {
+        return
+      }
+
+      try {
+        await writer.ready
+        await writer.write(packet)
+      } catch (error) {
+        addLogEvent(
+          "INPUT",
+          `Input packet write error: ${(error as Error).message}`,
+          "error",
+        )
+      }
+    },
+    [addLogEvent],
+  )
+
   useEffect(() => {
     const handleGamepadConnected = (event: GamepadEvent) => {
       if (isIgnoredGamepad(event.gamepad)) {
@@ -398,5 +424,5 @@ export function useInputStream() {
     }
   }, [closeWriter])
 
-  return { handleInputStream, setManualButton }
+  return { handleInputStream, setManualButton, sendInputPacket }
 }

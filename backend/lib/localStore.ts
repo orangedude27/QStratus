@@ -4,12 +4,25 @@ import { randomUUID } from "crypto"
 
 import { validateStoreData, validateUserRecord, validateGameRecord } from "./storeValidation.js"
 
+export type UserRole = "admin" | "user"
+
+export type UserPreferences = {
+  fps?: number // e.g. 30 | 60
+  bitrateMbps?: number // e.g. 2..50
+  pointerLockDefault?: boolean
+  muteAudio?: boolean
+  showHud?: boolean
+}
+
 export type UserRecord = {
   UserID: string
   Username: string
   Email: string
   AuthProvider: "google" | "local"
   PasswordHash?: string
+  Role?: UserRole
+  Preferences?: UserPreferences
+  CreatedAt?: string
 }
 
 export type GameRecord = {
@@ -185,12 +198,86 @@ export const hasUsers = async (): Promise<boolean> => {
   return storeData!.users.length > 0
 }
 
+export const getAllUsers = async (): Promise<UserRecord[]> => {
+  await ensureLoaded()
+  return [...storeData!.users]
+}
+
+/**
+ * Resolves the effective role of a user.
+ *
+ * Backwards compatibility: users stored before roles existed have no `Role`.
+ * If no user in the store has an explicit admin role, the very first user in
+ * `users[]` is treated as admin so the existing single user isn't locked out.
+ */
+export const getEffectiveRole = async (user: UserRecord): Promise<UserRole> => {
+  if (user.Role === "admin" || user.Role === "user") {
+    return user.Role
+  }
+
+  await ensureLoaded()
+  const users = storeData!.users
+  const hasExplicitAdmin = users.some((u) => u.Role === "admin")
+  if (!hasExplicitAdmin && users.length > 0 && users[0].UserID === user.UserID) {
+    return "admin"
+  }
+
+  return "user"
+}
+
+export const updateUser = async (
+  userId: string,
+  updates: Partial<Pick<UserRecord, "Username" | "Email" | "PasswordHash" | "Role" | "Preferences">>,
+): Promise<UserRecord | null> => {
+  await ensureLoaded()
+
+  const user = storeData!.users.find((u) => u.UserID === userId)
+  if (!user) {
+    return null
+  }
+
+  if (updates.Username !== undefined) {
+    user.Username = updates.Username.trim()
+  }
+  if (updates.Email !== undefined) {
+    user.Email = updates.Email
+  }
+  if (updates.PasswordHash !== undefined) {
+    user.PasswordHash = updates.PasswordHash
+  }
+  if (updates.Role !== undefined) {
+    user.Role = updates.Role
+  }
+  if (updates.Preferences !== undefined) {
+    user.Preferences = { ...(user.Preferences || {}), ...updates.Preferences }
+  }
+
+  await persist()
+
+  return user
+}
+
+export const deleteUser = async (userId: string): Promise<boolean> => {
+  await ensureLoaded()
+
+  const index = storeData!.users.findIndex((u) => u.UserID === userId)
+  if (index === -1) {
+    return false
+  }
+
+  storeData!.users.splice(index, 1)
+  await persist()
+
+  return true
+}
+
 export const createUser = async (input: {
   userId?: string
   username: string
   email?: string
   authProvider: "google" | "local"
   passwordHash?: string
+  role?: UserRole
 }): Promise<UserRecord> => {
   await ensureLoaded()
 
@@ -210,6 +297,9 @@ export const createUser = async (input: {
     Email: input.email || "",
     AuthProvider: input.authProvider,
     PasswordHash: input.passwordHash,
+    // The very first user in an empty store becomes the admin.
+    Role: input.role || (storeData!.users.length === 0 ? "admin" : "user"),
+    CreatedAt: new Date().toISOString(),
   }
 
   storeData!.users.push(user)

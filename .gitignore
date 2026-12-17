@@ -67,3 +67,8 @@ CMakeUserPresets.json
 # Build
 /build
 .vscode
+
+# Local self-host secrets and persisted save data
+deploy/env/*.env
+!deploy/env/*.env.example
+deploy/data/

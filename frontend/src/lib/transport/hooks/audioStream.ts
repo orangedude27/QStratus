@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
 } from "react"
 
 import { useLogs } from "./logs"
@@ -14,13 +15,17 @@ const CHANNELS = 2
 
 export function useAudioStream(
   setAverageAudioRenderTimeMs?: Dispatch<SetStateAction<number>>,
+  initialMuted = false,
 ) {
   const { addLogEvent } = useLogs()
   const audioContextRef = useRef<AudioContext | null>(null)
   const rendererRef = useRef<AudioWorkletNode | null>(null)
+  const gainNodeRef = useRef<GainNode | null>(null)
   const workerRef = useRef<Worker | null>(null)
   const streamRef = useRef<TransportMediaStream | null>(null)
   const isUnmountedRef = useRef(false)
+  const [isMuted, setIsMuted] = useState(initialMuted)
+  const isMutedRef = useRef(initialMuted)
 
   const getRenderer = useCallback(async () => {
     if (rendererRef.current) {
@@ -61,7 +66,12 @@ export function useAudioStream(
       outputChannelCount: [CHANNELS],
     })
 
-    renderer.connect(audioCtx.destination)
+    // workletNode -> gainNode -> destination, so mute is applied post-decode
+    // without touching the audio decoding path.
+    const gainNode = audioCtx.createGain()
+    gainNode.gain.value = isMutedRef.current ? 0 : 1
+    renderer.connect(gainNode)
+    gainNode.connect(audioCtx.destination)
 
     if (audioCtx.state === "suspended") {
       await audioCtx.resume().catch(() => undefined)
@@ -69,10 +79,24 @@ export function useAudioStream(
 
     audioContextRef.current = audioCtx
     rendererRef.current = renderer
+    gainNodeRef.current = gainNode
     addLogEvent("AUDIO", "Audio worklet started")
 
     return renderer
   }, [addLogEvent])
+
+  const setMuted = useCallback((muted: boolean) => {
+    isMutedRef.current = muted
+    setIsMuted(muted)
+
+    if (gainNodeRef.current) {
+      gainNodeRef.current.gain.value = muted ? 0 : 1
+    }
+  }, [])
+
+  const toggleMute = useCallback(() => {
+    setMuted(!isMutedRef.current)
+  }, [setMuted])
 
   const getWorker = useCallback(
     (renderer: AudioWorkletNode) => {
@@ -173,12 +197,14 @@ export function useAudioStream(
       workerRef.current = null
       rendererRef.current?.disconnect()
       rendererRef.current = null
+      gainNodeRef.current?.disconnect()
+      gainNodeRef.current = null
       void audioContextRef.current?.close().catch(() => undefined)
       audioContextRef.current = null
     }
   }, [])
 
-  return { handleAudioStreams }
+  return { handleAudioStreams, isMuted, setMuted, toggleMute }
 }
 
 async function loadAudioWorkletModule(audioCtx: AudioContext) {

@@ -1,12 +1,27 @@
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
+import http from "node:http"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
-const DOCKER_SOCKET = process.env.DOCKER_SOCKET || "/var/run/docker.sock"
-const STEAMCMD_CONTAINER = "qstratus_steamcmd"
-const STEAMCMD_IMAGE = "qstratus_steamcmd"
-const SHARED_VOLUME = "qstratus_steam_data"
 const GAMES_FILE = join(tmpdir(), "games_to_download.json")
+
+// Environment-backed configuration is read lazily so tests (and runtime
+// configuration changes) can adjust it without re-importing this module.
+function getDockerSocket(): string {
+  return process.env.DOCKER_SOCKET || "/var/run/docker.sock"
+}
+
+function getSteamcmdContainer(): string {
+  return process.env.STEAMCMD_CONTAINER || "qstratus_steamcmd"
+}
+
+function getSteamcmdImage(): string {
+  return process.env.STEAMCMD_IMAGE || "deploy-steamcmd"
+}
+
+function getSharedVolume(): string {
+  return process.env.STEAM_DATA_VOLUME || "deploy_steam_data"
+}
 
 type DownloadResult = {
   success: boolean
@@ -23,37 +38,76 @@ type DownloadStatus = {
   error?: string
 }
 
-async function fetchDocker(path: string, options: RequestInit = {}): Promise<Response> {
-  const url = `http://localhost${path}`
-  return fetch(url, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
+type DockerResponse = {
+  status: number
+  ok: boolean
+  json: () => Promise<any>
+  text: () => Promise<string>
+}
+
+/**
+ * Perform a request against the Docker Engine API over the Unix socket
+ * (/var/run/docker.sock by default). Uses node:http directly so requests
+ * actually travel over the socket instead of a bogus http://localhost URL.
+ */
+function dockerRequest(
+  path: string,
+  options: {
+    method?: string
+    headers?: Record<string, string>
+    body?: string
+  } = {},
+): Promise<DockerResponse> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        socketPath: getDockerSocket(),
+        path,
+        method: options.method ?? "GET",
+        headers: {
+          "Content-Type": "application/json",
+          ...options.headers,
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on("data", (chunk: Buffer) => chunks.push(chunk))
+        res.on("end", () => {
+          const body = Buffer.concat(chunks).toString("utf-8")
+          const status = res.statusCode ?? 500
+          resolve({
+            status,
+            ok: status >= 200 && status < 300,
+            json: async () => JSON.parse(body || "{}"),
+            text: async () => body,
+          })
+        })
+        res.on("error", reject)
+      },
+    )
+
+    req.on("error", reject)
+    req.end(options.body)
   })
 }
 
-async function stopContainer(): Promise<void> {
+async function removeContainer(): Promise<void> {
   try {
-    const resp = await fetchDocker(`/containers/${STEAMCMD_CONTAINER}/stop`, { method: "POST" })
-    if (resp.status !== 204 && resp.status !== 304) {
-      console.warn(`Failed to stop container: ${resp.status}`)
+    const resp = await dockerRequest(
+      `/containers/${getSteamcmdContainer()}?force=true`,
+      { method: "DELETE" },
+    )
+    if (!resp.ok && resp.status !== 404) {
+      console.warn(`Failed to remove container: ${resp.status}`)
     }
   } catch {
     // Container may not exist
   }
-
-  try {
-    await fetchDocker(`/containers/${STEAMCMD_CONTAINER}/remove`, { method: "DELETE" })
-  } catch {
-    // Container may not exist
-  }
 }
 
-async function getContainerInspect(): Promise<{ State: { Status: string }; Config: { Env?: string[] } } | null> {
+async function getContainerInspect(): Promise<{ State: { Status: string } } | null> {
   try {
-    const resp = await fetchDocker(`/containers/${STEAMCMD_CONTAINER}/json`)
+    const resp = await dockerRequest(`/containers/${getSteamcmdContainer()}/json`)
     if (!resp.ok) return null
     return resp.json()
   } catch {
@@ -75,15 +129,15 @@ export async function triggerDownload(appids: number[]): Promise<DownloadResult>
       `STEAM_PASSWORD=${process.env.STEAM_PASSWORD || ""}`,
     ].filter(Boolean)
 
-    await stopContainer()
+    await removeContainer()
 
-    const resp = await fetchDocker("/containers/create", {
+    const resp = await dockerRequest(`/containers/create?name=${getSteamcmdContainer()}`, {
       method: "POST",
       body: JSON.stringify({
-        Image: STEAMCMD_IMAGE,
+        Image: getSteamcmdImage(),
         Env: env,
         HostConfig: {
-          Binds: [`qstratus_steam_data:/data/steam`],
+          Binds: [`${getSharedVolume()}:/data/steam`],
           RestartPolicy: { Name: "no" },
         },
         AttachStdout: true,
@@ -100,7 +154,9 @@ export async function triggerDownload(appids: number[]): Promise<DownloadResult>
     const body = await resp.json()
     const containerId = body.Id
 
-    const startResp = await fetchDocker(`/containers/${containerId}/start`, { method: "POST" })
+    const startResp = await dockerRequest(`/containers/${containerId}/start`, {
+      method: "POST",
+    })
     if (!startResp.ok) {
       console.error("Failed to start steamcmd container:", startResp.status)
       return { success: false, message: "Failed to start download container", appids }

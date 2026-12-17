@@ -1,4 +1,4 @@
-FROM linuxserver/steamcmd:latest
+FROM steamcmd/steamcmd:latest
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     jq \

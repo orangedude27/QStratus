@@ -41,6 +41,33 @@ export function validateUserRecord(data: unknown): ValidationResult {
     errors.push("PasswordHash must be a string if provided")
   }
 
+  if (user.Role !== undefined && user.Role !== "admin" && user.Role !== "user") {
+    errors.push("Role must be 'admin' or 'user' if provided")
+  }
+
+  if (user.CreatedAt !== undefined && typeof user.CreatedAt !== "string") {
+    errors.push("CreatedAt must be a string if provided")
+  }
+
+  if (user.Preferences !== undefined) {
+    if (typeof user.Preferences !== "object" || user.Preferences === null) {
+      errors.push("Preferences must be an object if provided")
+    } else {
+      const prefs = user.Preferences as Record<string, unknown>
+      if (prefs.fps !== undefined && typeof prefs.fps !== "number") {
+        errors.push("Preferences.fps must be a number if provided")
+      }
+      if (prefs.bitrateMbps !== undefined && typeof prefs.bitrateMbps !== "number") {
+        errors.push("Preferences.bitrateMbps must be a number if provided")
+      }
+      for (const boolField of ["pointerLockDefault", "muteAudio", "showHud"]) {
+        if (prefs[boolField] !== undefined && typeof prefs[boolField] !== "boolean") {
+          errors.push(`Preferences.${boolField} must be a boolean if provided`)
+        }
+      }
+    }
+  }
+
   return {
     valid: errors.length === 0,
     errors,

@@ -1,15 +1,22 @@
 import express from "express"
 
 import {
+  ControllerAdminCreateUser,
+  ControllerAdminDeleteUser,
+  ControllerAdminUpdateUser,
   ControllerBootstrap,
   ControllerCreateUser,
   ControllerGetAuthConfig,
+  ControllerGetMe,
   ControllerGetUserByToken,
   ControllerGoogleAuth,
+  ControllerListUsers,
   ControllerLoginLocal,
+  ControllerPatchMe,
   ControllerRegisterLocal,
   ControllerLogout,
 } from "./authController.js"
+import { requireAuth, requireAdmin } from "../lib/requireAuth.js"
 import {
   loginRateLimiter,
   registerRateLimiter,
@@ -26,5 +33,15 @@ router.post("/local/login", loginRateLimiter, ControllerLoginLocal)
 router.post("/create", generalRateLimiter, ControllerCreateUser)
 router.get("/", generalRateLimiter, ControllerGetUserByToken)
 router.post("/logout", generalRateLimiter, ControllerLogout)
+
+// Self-service profile / password / preferences
+router.get("/me", generalRateLimiter, ControllerGetMe)
+router.patch("/me", generalRateLimiter, ControllerPatchMe)
+
+// Admin user management
+router.get("/users", generalRateLimiter, requireAuth, requireAdmin, ControllerListUsers)
+router.post("/users", generalRateLimiter, requireAuth, requireAdmin, ControllerAdminCreateUser)
+router.patch("/users/:id", generalRateLimiter, requireAuth, requireAdmin, ControllerAdminUpdateUser)
+router.delete("/users/:id", generalRateLimiter, requireAuth, requireAdmin, ControllerAdminDeleteUser)
 
 export default router

@@ -17,6 +17,8 @@ typedef struct {
     char installdir[256];
 } game_entry_t;
 
+// Launches the game process (non-blocking) and returns its PID, or -1 on
+// failure.
 int steam_launch_game(int appid, const char *steam_path, const char *steam_prefix);
 int steam_is_running(void);
 void steam_stop(void);

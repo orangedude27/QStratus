@@ -31,5 +31,16 @@
     "s3": [
       "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5a/Freedoom_logo.png/220px-Freedoom_logo.png"
     ]
+  },
+  {
+    "GameID": "factorio",
+    "title": "Factorio",
+    "developer": "Wube Software",
+    "genres": ["Automation", "Strategy", "Simulation"],
+    "sDescript": "Build factories, automate production, and survive while researching faster ways to do it.",
+    "lDescript": "Factorio is a construction and simulation game by Wube Software. Crash-land on a distant planet, mine resources, and build increasingly complex automated factories to launch a rocket home. Defend your infrastructure from local alien life while researching ever-faster transport, logistics, and production. Supports singleplayer and multiplayer, with both Steam and standalone installations recognized by the Stratus catalog.",
+    "s3": [
+      "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/427520/header.jpg"
+    ]
   }
 ]

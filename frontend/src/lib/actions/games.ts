@@ -1,6 +1,18 @@
 import { GameType, DiscoveredGameType, ScanResult } from "../types"
 import { getBackendPath } from "@/lib/backend/getBackendPath"
 
+// Must match AUTH_TOKEN_STORAGE_KEY in frontend/src/components/auth/AuthProvider.tsx
+const AUTH_TOKEN_STORAGE_KEY = "stratus_auth_token"
+
+const getAuthorizationHeaders = (): Record<string, string> => {
+  if (typeof window === "undefined") {
+    return {}
+  }
+
+  const token = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
 
 export async function getGames() {
   try {
@@ -59,6 +71,7 @@ export async function scanSteamGames(): Promise<ScanResult | null> {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...getAuthorizationHeaders(),
       },
       cache: "no-store",
     })
@@ -107,6 +120,7 @@ export async function claimGame(appid: string): Promise<GameType | null> {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...getAuthorizationHeaders(),
       },
       cache: "no-store",
     })
@@ -131,6 +145,7 @@ export async function createManualGame(gameData: Partial<GameType>): Promise<Gam
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...getAuthorizationHeaders(),
       },
       body: JSON.stringify(gameData),
       cache: "no-store",
@@ -155,7 +170,7 @@ export async function deleteGame(gameId: string): Promise<boolean> {
     const response = await fetch(getBackendPath(`/games/${gameId}`), {
       method: "DELETE",
       headers: {
-        
+        ...getAuthorizationHeaders(),
       },
       cache: "no-store",
     })
@@ -180,6 +195,7 @@ export async function downloadGames(appids: number[]): Promise<{ success: boolea
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...getAuthorizationHeaders(),
       },
       body: JSON.stringify({ appids }),
       cache: "no-store",
@@ -211,7 +227,7 @@ export async function getDownloadStatus(): Promise<{
     const response = await fetch(getBackendPath("/games/download/status"), {
       method: "GET",
       headers: {
-        
+        ...getAuthorizationHeaders(),
       },
       cache: "no-store",
     })

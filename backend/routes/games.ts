@@ -9,21 +9,22 @@ import {
   ControllerCreateGame,
   ControllerDeleteGame,
 } from "./gamesController.js"
+import { requireAuth } from "../lib/requireAuth.js"
 
 const router = express.Router()
 
 router.get("/", ControllerGetAll)
 
-router.post("/scan", ControllerScanSteam)
+router.post("/scan", requireAuth, ControllerScanSteam)
 
 router.get("/discovered", ControllerGetDiscovered)
 
-router.post("/discovered/:appid/claim", ControllerClaimGame)
+router.post("/discovered/:appid/claim", requireAuth, ControllerClaimGame)
 
-router.post("/", ControllerCreateGame)
+router.post("/", requireAuth, ControllerCreateGame)
 
 router.get("/:id", ControllerGetByID)
 
-router.delete("/:id", ControllerDeleteGame)
+router.delete("/:id", requireAuth, ControllerDeleteGame)
 
 export default router

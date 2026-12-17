@@ -39,12 +39,10 @@ app.get("/health", (_req, res) => {
 Socket, guide https://karlhadwen.medium.com/node-js-websocket-tutorial-real-time-chat-room-using-multiple-clients-44a8e26a953e
 */
 
-let socket: WebSocketServer | null = null
-
 const server = http.createServer(app)
-socket = new WebSocketServer({ server })
+const wss = new WebSocketServer({ noServer: true })
 
-socket.on("connection", (ws) => {
+wss.on("connection", (ws) => {
   ws.on("message", (message) => {
     try {
       const parsed = JSON.parse(message.toString()) //parse message
@@ -83,6 +81,16 @@ server.on("upgrade", (request, socket, head) => {
       return
     }
   }
+
+  // Authentication passed (or is not configured): complete the WebSocket
+  // handshake manually since the server runs in noServer mode.
+  socket.on("error", (err) => {
+    console.error("WebSocket upgrade socket error:", err)
+  })
+
+  wss.handleUpgrade(request, socket, head, (ws) => {
+    wss.emit("connection", ws, request)
+  })
 })
 
 server.listen(PORT, () => {

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import request from "supertest"
 import express from "express"
-import { setupTestEnv, cleanupTestEnv } from "./setup.js"
+import { setupTestEnv, cleanupTestEnv, testAuthHeader } from "./setup.js"
 import downloadRoutes from "../routes/download.js"
 import * as dockerTrigger from "../lib/dockerTrigger.js"
 
@@ -36,11 +36,20 @@ describe("POST /games/download", () => {
 
     const res = await request(app)
       .post("/games/download")
+      .set(testAuthHeader())
       .send({ appids: [730, 440] })
 
     expect(res.status).toBe(202)
     expect(res.body).toHaveProperty("message", "Download started")
     expect(res.body.appids).toEqual([730, 440])
+  })
+
+  it("should return 401 when download is triggered without auth", async () => {
+    const res = await request(app)
+      .post("/games/download")
+      .send({ appids: [730] })
+
+    expect(res.status).toBe(401)
   })
 
   it("should return 500 when download trigger fails", async () => {
@@ -52,6 +61,7 @@ describe("POST /games/download", () => {
 
     const res = await request(app)
       .post("/games/download")
+      .set(testAuthHeader())
       .send({ appids: [730] })
 
     expect(res.status).toBe(500)
@@ -59,7 +69,10 @@ describe("POST /games/download", () => {
   })
 
   it("should return 400 when appids is missing", async () => {
-    const res = await request(app).post("/games/download").send({})
+    const res = await request(app)
+      .post("/games/download")
+      .set(testAuthHeader())
+      .send({})
 
     expect(res.status).toBe(400)
     expect(res.body.error).toBe("Valid appids array is required")
@@ -68,6 +81,7 @@ describe("POST /games/download", () => {
   it("should return 400 when appids is not an array", async () => {
     const res = await request(app)
       .post("/games/download")
+      .set(testAuthHeader())
       .send({ appids: "730" })
 
     expect(res.status).toBe(400)
@@ -77,6 +91,7 @@ describe("POST /games/download", () => {
   it("should return 400 when appids is empty", async () => {
     const res = await request(app)
       .post("/games/download")
+      .set(testAuthHeader())
       .send({ appids: [] })
 
     expect(res.status).toBe(400)
@@ -90,6 +105,7 @@ describe("POST /games/download", () => {
 
     const res = await request(app)
       .post("/games/download")
+      .set(testAuthHeader())
       .send({ appids: [730] })
 
     expect(res.status).toBe(500)
@@ -121,7 +137,9 @@ describe("GET /games/download/status", () => {
       progress: 45,
     })
 
-    const res = await request(app).get("/games/download/status")
+    const res = await request(app)
+      .get("/games/download/status")
+      .set(testAuthHeader())
 
     expect(res.status).toBe(200)
     expect(res.body).toHaveProperty("downloading", true)
@@ -140,11 +158,18 @@ describe("GET /games/download/status", () => {
       progress: 0,
     })
 
-    const res = await request(app).get("/games/download/status")
+    const res = await request(app)
+      .get("/games/download/status")
+      .set(testAuthHeader())
 
     expect(res.status).toBe(200)
     expect(res.body.downloading).toBe(false)
     expect(res.body.progress).toBe(0)
+  })
+
+  it("should return 401 when status is requested without auth", async () => {
+    const res = await request(app).get("/games/download/status")
+    expect(res.status).toBe(401)
   })
 
   it("should return 500 on unexpected error", async () => {
@@ -152,7 +177,9 @@ describe("GET /games/download/status", () => {
       new Error("Docker API error"),
     )
 
-    const res = await request(app).get("/games/download/status")
+    const res = await request(app)
+      .get("/games/download/status")
+      .set(testAuthHeader())
 
     expect(res.status).toBe(500)
     expect(res.body.error).toBe("Failed to get download status")

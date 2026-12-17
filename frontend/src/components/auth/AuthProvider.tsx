@@ -9,12 +9,14 @@ import {
 } from "react"
 
 import { getBackendPath } from "@/lib/backend/getBackendPath"
+import {
+  cacheUserPreferences,
+  normalizeUserPreferences,
+  type AuthUser,
+  type UserPreferences,
+} from "@/lib/types"
 
-type AuthUser = {
-  UserID: string
-  Username: string
-  Email: string
-}
+export type { AuthUser, UserPreferences }
 
 type AuthStatus =
   | "loading"
@@ -86,7 +88,25 @@ const getUserFromPayload = (payload: unknown): AuthUser | null => {
     return payload.user as AuthUser
   }
 
+  // Endpoints like GET /auth/me may return a flat AuthUser object.
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "UserID" in payload &&
+    typeof (payload as { UserID?: unknown }).UserID === "string"
+  ) {
+    return payload as AuthUser
+  }
+
   return null
+}
+
+const persistUserPreferences = (user: AuthUser | null) => {
+  if (!user?.Preferences) {
+    return
+  }
+
+  cacheUserPreferences(normalizeUserPreferences(user.Preferences))
 }
 
 const getTokenFromPayload = (payload: unknown): string | null => {
@@ -106,24 +126,41 @@ async function fetchCurrentUser(token: string): Promise<{
   status: AuthStatus
   user: AuthUser | null
 }> {
-  const response = await fetch(getBackendPath("/auth"), {
+  // Preferred endpoint; falls back to legacy /auth for older backends.
+  const response = await requestCurrentUser(token, "/auth/me")
+
+  if (response.status === 404) {
+    const legacyResponse = await requestCurrentUser(token, "/auth")
+    return parseCurrentUserResponse(legacyResponse)
+  }
+
+  return parseCurrentUserResponse(response)
+}
+
+async function requestCurrentUser(token: string, path: string) {
+  return fetch(getBackendPath(path), {
     method: "GET",
     headers: getAuthorizationHeader(token),
     cache: "no-store",
   })
+}
 
+async function parseCurrentUserResponse(response: Response): Promise<{
+  status: AuthStatus
+  user: AuthUser | null
+}> {
   const payload = await response.json().catch(() => null)
 
   if (response.ok) {
     return {
-      status: "authenticated",
+      status: "authenticated" as AuthStatus,
       user: getUserFromPayload(payload),
     }
   }
 
   if (response.status === 404) {
     return {
-      status: "needs-username",
+      status: "needs-username" as AuthStatus,
       user: null,
     }
   }
@@ -135,6 +172,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading")
   const [token, setToken] = useState<string | null>(null)
   const [user, setUser] = useState<AuthUser | null>(null)
+
+  const applyUser = (nextUser: AuthUser | null) => {
+    setUser(nextUser)
+    persistUserPreferences(nextUser)
+  }
 
   const refreshUser = async () => {
     const activeToken = token ?? getStoredToken()
@@ -150,7 +192,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const nextAuthState = await fetchCurrentUser(activeToken)
       setToken(activeToken)
-      setUser(nextAuthState.user)
+      applyUser(nextAuthState.user)
       setStatus(nextAuthState.status)
     } catch {
       clearStoredToken()
@@ -200,7 +242,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     const nextUser = getUserFromPayload(payload)
-    setUser(nextUser)
+    applyUser(nextUser)
     setStatus(nextUser ? "authenticated" : "needs-username")
 
     return { needsUsername: !nextUser }
@@ -234,7 +276,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     storeToken(nextToken)
     setToken(nextToken)
-    setUser(nextUser)
+    applyUser(nextUser)
     setStatus("authenticated")
   }
 
@@ -266,7 +308,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     storeToken(nextToken)
     setToken(nextToken)
-    setUser(nextUser)
+    applyUser(nextUser)
     setStatus("authenticated")
   }
 
@@ -297,7 +339,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     setToken(activeToken)
-    setUser(nextUser)
+    applyUser(nextUser)
     setStatus("authenticated")
 
     return nextUser
