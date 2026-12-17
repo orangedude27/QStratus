@@ -101,11 +101,20 @@ export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.js
 
 if [ -n "$NATIVE_BIN" ]; then
     echo "steam-launcher: launching native binary ${NATIVE_BIN}" >&2
-    SDL_VIDEODRIVER=x11 "$NATIVE_BIN"
+    if [ ! -f "$(dirname "$NATIVE_BIN")/steam_appid.txt" ] && [ -w "$(dirname "$NATIVE_BIN")" ]; then
+        echo "$APPID" > "$(dirname "$NATIVE_BIN")/steam_appid.txt"
+    fi
+    env -u WAYLAND_DISPLAY SDL_VIDEODRIVER=x11 "$NATIVE_BIN"
 else
     echo "steam-launcher: launching Windows exe via Wine: ${WIN_EXE}" >&2
     export WINEPREFIX="${WINEPREFIX:-/root/.wine}"
     export WINEDEBUG="${WINEDEBUG:--all}"
+    export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
     cd "$(dirname "$WIN_EXE")" || exit 1
-    wine "$WIN_EXE"
+    if [ ! -f "steam_appid.txt" ] && [ -w "." ]; then
+        echo "$APPID" > "steam_appid.txt"
+    fi
+    wineserver -k 2>/dev/null || true
+    # Unset WAYLAND_DISPLAY so Wine uses winex11.drv on Xwayland :10 (with NVIDIA OpenGL)
+    env -u WAYLAND_DISPLAY wine "$WIN_EXE"
 fi

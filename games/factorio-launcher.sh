@@ -81,7 +81,13 @@ if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v Xwayland >/dev/null 2>&1 && \
     done
 
     if [ -S /tmp/.X11-unix/X10 ]; then
-        SDL_VIDEODRIVER=x11 DISPLAY="$XW_DISPLAY" \
+        # Steam build checks steam_appid.txt / SteamAppId to skip SteamAPI_RestartAppIfNecessary
+        if [ ! -f "$(dirname "$BIN")/steam_appid.txt" ] && [ -w "$(dirname "$BIN")" ]; then
+            echo 427520 > "$(dirname "$BIN")/steam_appid.txt"
+        fi
+        env -u WAYLAND_DISPLAY \
+            SteamAppId=427520 SteamGameId=427520 \
+            SDL_VIDEODRIVER=x11 DISPLAY="$XW_DISPLAY" \
             __GLX_VENDOR_LIBRARY_NAME=nvidia \
             __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json \
             "$BIN" $ARGS
