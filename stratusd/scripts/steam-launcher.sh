@@ -58,6 +58,7 @@ if [ "${STRATUSD_NO_STEAM:-0}" != "1" ] && command -v steam >/dev/null 2>&1 && i
     find /data/steam ! -user steamuser -exec chown steamuser:steamuser {} + 2>/dev/null || true
     chmod -R a+rX /tmp/stratus-runtime 2>/dev/null || true
     chmod 777 /tmp/stratus-runtime 2>/dev/null || true
+    chmod 666 /dev/dri/renderD* /dev/dri/card* 2>/dev/null || true
 
     # Wait for the Steam client + game process (keep launcher alive while game runs)
     sudo -u steamuser env \
