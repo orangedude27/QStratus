@@ -69,6 +69,9 @@ if [ "${STRATUSD_NO_STEAM:-0}" != "1" ] && command -v steam >/dev/null 2>&1 && i
         XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/stratus-runtime}" \
         __GLX_VENDOR_LIBRARY_NAME=nvidia \
         __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json \
+        __GL_SYNC_TO_VBLANK=0 \
+        vblank_mode=0 \
+        PRESSURE_VESSEL_FILESYSTEMS_RW=/data/factorio \
         LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}" \
         dbus-run-session -- steam -cef-disable-gpu -cef-disable-gpu-compositing -applaunch "$APPID"
     exit $?
