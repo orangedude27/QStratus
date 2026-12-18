@@ -7,6 +7,7 @@ services:
     environment:
       - WOLF_CFG_FOLDER=/etc/wolf/cfg
       - HOST_APPS_STATE_FOLDER=/etc/wolf
+      - WOLF_USE_ZERO_COPY=FALSE
       - NVIDIA_DRIVER_CAPABILITIES=all
       - NVIDIA_VISIBLE_DEVICES=all
       - TZ=UTC
