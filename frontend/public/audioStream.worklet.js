@@ -4,6 +4,9 @@ class StratusAudioRenderer extends AudioWorkletProcessor {
 
     this.frames = []
     this.currentFrameOffset = 0
+    this.queuedSamples = 0
+    this.maxQueuedSamples = Math.round(sampleRate * 0.12)
+    this.targetQueuedSamples = Math.round(sampleRate * 0.04)
     this.isClosed = false
     this.port.onmessage = (event) => this.handlePortMessage(event)
   }
@@ -40,6 +43,7 @@ class StratusAudioRenderer extends AudioWorkletProcessor {
 
       written += toCopy
       this.currentFrameOffset += toCopy
+      this.queuedSamples = Math.max(0, this.queuedSamples - toCopy)
 
       if (this.currentFrameOffset >= frame.numberOfFrames) {
         this.frames.shift()
@@ -58,13 +62,30 @@ class StratusAudioRenderer extends AudioWorkletProcessor {
         channels: message.channels.map((buffer) => new Float32Array(buffer)),
         numberOfFrames: message.numberOfFrames,
       })
+      this.queuedSamples += message.numberOfFrames
+
+      // Drop oldest buffered audio when latency drifts above 120 ms (e.g. startup
+      // burst, tab suspension, or clock drift), snapping back to ~40 ms.
+      if (this.queuedSamples > this.maxQueuedSamples) {
+        while (
+          this.queuedSamples > this.targetQueuedSamples &&
+          this.frames.length > 1
+        ) {
+          const dropped = this.frames.shift()
+          const remaining = dropped.numberOfFrames - this.currentFrameOffset
+          this.queuedSamples = Math.max(0, this.queuedSamples - remaining)
+          this.currentFrameOffset = 0
+        }
+      }
     } else if (message.type === "reset") {
       this.frames = []
       this.currentFrameOffset = 0
+      this.queuedSamples = 0
     } else if (message.type === "close") {
       this.isClosed = true
       this.frames = []
       this.currentFrameOffset = 0
+      this.queuedSamples = 0
     }
   }
 

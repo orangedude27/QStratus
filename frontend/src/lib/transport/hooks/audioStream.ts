@@ -51,7 +51,10 @@ export function useAudioStream(
       return null
     }
 
-    const audioCtx = new AudioContext({ sampleRate: SAMPLE_RATE })
+    const audioCtx = new AudioContext({
+      sampleRate: SAMPLE_RATE,
+      latencyHint: "interactive",
+    })
 
     try {
       await loadAudioWorkletModule(audioCtx)
