@@ -32,15 +32,12 @@ services:
   moonlight-web:
     image: mrcreativ3001/moonlight-web-stream:latest
     container_name: moonlight-web
+    network_mode: host
     restart: unless-stopped
-    ports:
-      - "192.168.1.20:8090:8080"
-      - "40000-40100:40000-40100/udp"
     environment:
+      - BIND_ADDRESS=0.0.0.0:8090
       - WEBRTC_PORT_RANGE=40000:40100
       - WEBRTC_NAT_1TO1_HOST=${WEBRTC_NAT_1TO1_HOST:-192.168.1.20}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - /mnt/Docker_Storage/Containers/QStratus/deploy/data/moonlight-web:/moonlight-web/server
 
@@ -50,11 +47,11 @@ services:
     restart: unless-stopped
     ports:
       - "192.168.1.20:8443:443"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./caddy/Caddyfile.wolf:/etc/caddy/Caddyfile:ro
       - wolf_caddy_data:/data
-    depends_on:
-      - moonlight-web
 
 volumes:
   wolf_caddy_data:
