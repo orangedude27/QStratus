@@ -35,7 +35,7 @@ services:
     network_mode: host
     restart: unless-stopped
     environment:
-      - BIND_ADDRESS=0.0.0.0:8090
+      - BIND_ADDRESS=192.168.1.20:8090
       - WEBRTC_PORT_RANGE=40000:40100
       - WEBRTC_NAT_1TO1_HOST=${WEBRTC_NAT_1TO1_HOST:-192.168.1.20}
     volumes:
