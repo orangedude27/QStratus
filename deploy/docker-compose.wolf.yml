@@ -1,0 +1,60 @@
+services:
+  wolf:
+    image: ghcr.io/games-on-whales/wolf:stable
+    container_name: wolf
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      - WOLF_CFG_FOLDER=/etc/wolf/cfg
+      - HOST_APPS_STATE_FOLDER=/etc/wolf
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      - NVIDIA_VISIBLE_DEVICES=all
+      - TZ=UTC
+    volumes:
+      - /mnt/Docker_Storage/Containers/QStratus/deploy/data/wolf:/etc/wolf:rw
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+      - /dev/:/dev/:rw
+      - /run/udev:/run/udev:rw
+    devices:
+      - /dev/dri
+      - /dev/uinput
+      - /dev/uhid
+    device_cgroup_rules:
+      - "c 13:* rmw"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  moonlight-web:
+    image: mrcreativ3001/moonlight-web-stream:latest
+    container_name: moonlight-web
+    restart: unless-stopped
+    ports:
+      - "192.168.1.20:8090:8080"
+      - "40000-40100:40000-40100/udp"
+    environment:
+      - WEBRTC_PORT_RANGE=40000:40100
+      - WEBRTC_NAT_1TO1_HOST=${WEBRTC_NAT_1TO1_HOST:-192.168.1.20}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /mnt/Docker_Storage/Containers/QStratus/deploy/data/moonlight-web:/moonlight-web/server
+
+  wolf-caddy:
+    image: caddy:2-alpine
+    container_name: wolf-caddy
+    restart: unless-stopped
+    ports:
+      - "192.168.1.20:8443:443"
+    volumes:
+      - ./caddy/Caddyfile.wolf:/etc/caddy/Caddyfile:ro
+      - wolf_caddy_data:/data
+    depends_on:
+      - moonlight-web
+
+volumes:
+  wolf_caddy_data:
