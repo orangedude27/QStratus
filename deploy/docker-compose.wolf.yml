@@ -22,6 +22,14 @@ services:
       - /dev/uhid
     device_cgroup_rules:
       - "c 13:* rmw"
+    labels:
+      - "autoheal=true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --max-time 5 http://192.168.1.20:47989/serverinfo >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     deploy:
       resources:
         reservations:
@@ -49,6 +57,18 @@ services:
     env_file:
       - ./env/wolf.env
     command: tunnel --no-autoupdate run
+
+  wolf-autoheal:
+    image: willfarrell/autoheal:latest
+    container_name: wolf-autoheal
+    restart: unless-stopped
+    environment:
+      - AUTOHEAL_CONTAINER_LABEL=autoheal
+      - AUTOHEAL_INTERVAL=15
+      - AUTOHEAL_START_PERIOD=30
+      - AUTOHEAL_DEFAULT_STOP_TIMEOUT=10
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
   wolf-caddy:
     image: caddy:2-alpine
