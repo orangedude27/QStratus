@@ -38,9 +38,17 @@ services:
     environment:
       - BIND_ADDRESS=192.168.1.20:8090
       - WEBRTC_PORT_RANGE=40000:40100
-      - WEBRTC_NAT_1TO1_HOST=${WEBRTC_NAT_1TO1_HOST:-192.168.1.20}
     volumes:
       - /mnt/Docker_Storage/Containers/QStratus/deploy/data/moonlight-web:/moonlight-web/server
+
+  wolf-cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: wolf-cloudflared
+    network_mode: host
+    restart: unless-stopped
+    env_file:
+      - ./env/wolf.env
+    command: tunnel --no-autoupdate run
 
   wolf-caddy:
     image: caddy:2-alpine
